@@ -2,50 +2,123 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdminOlustur } from "@/lib/server/supabaseAdmin";
 
 /**
- * DM Asistanı ayarları, geçmişi ve öğrenen hafızası — SQL tablosu
- * gerektirmeden Supabase Storage üzerinde JSON dosyaları olarak saklanır.
+ * DM & Yorum Asistanı veri katmanı — SQL tablosu gerektirmeden Supabase
+ * Storage'daki ÖZEL (`sistem-ozel`) bucket'ta JSON kayıtları olarak tutulur:
  *
- * Mevcut bucket'lar (gorseler, urun-gorselleri...) herkese açık olduğu için
- * API anahtarları ve özel mesajlar oraya YAZILMAZ; servis anahtarıyla
- * otomatik oluşturulan özel (private) bir bucket kullanılır.
+ *   sistem/dm_ayarlar/…           → DmAyarlar (tek kayıt)
+ *   sistem/dm_kampanyalar/…       → DmKampanya[]
+ *   sistem/dm_kisiler/…           → DmKisi[] (CRM dizini, son mesaj önizlemesiyle)
+ *   sistem/dm_mesajlar/<kisi>/…   → DmMesaj[] (kişi başına ayrı dosya)
+ *   sistem/dm_hafiza/…            → DmHafiza[] (öğrenen bilgi bankası)
+ *
+ * Mevcut herkese açık bucket'lara API anahtarı / özel mesaj YAZILMAZ.
  */
 const BUCKET = "sistem-ozel";
 const AYAR_YOLU = "sistem/dm_ayarlar.json";
-const GECMIS_YOLU = "sistem/dm_gecmisi.json";
+const ESKI_GECMIS_YOLU = "sistem/dm_gecmisi.json";
 const HAFIZA_YOLU = "sistem/dm_hafiza.json";
-export const GECMIS_SINIRI = 50;
+const KAMPANYA_YOLU = "sistem/dm_kampanyalar.json";
+const KISI_YOLU = "sistem/dm_kisiler.json";
+const mesajYolu = (kisiId: string) => `sistem/dm_mesajlar/${kisiId}.json`;
+
 const HAFIZA_SINIRI = 300;
+const KISI_SINIRI = 3000;
+const KISI_MESAJ_SINIRI = 400;
 /** Sistem promptuna eklenecek en yeni hafıza örneği sayısı. */
-const PROMPTA_GIDEN_HAFIZA = 40;
+export const PROMPTA_GIDEN_HAFIZA = 40;
 /** Kayıtlı ayarların şema sürümü; eski kayıtlar okunurken otomatik yükseltilir. */
-const AYAR_SURUMU = 2;
+const AYAR_SURUMU = 3;
+
+/* ------------------------------------------------------------------ */
+/* Tipler                                                              */
+/* ------------------------------------------------------------------ */
 
 export type DmAyarlar = {
   surum: number;
+  /** Ana şalter: DM asistanı Başlat / Durdur. */
   aktif: boolean;
-  gecikme_saniye: number;
+  /** Yorum cevaplayıcı Başlat / Durdur. */
+  yorum_cevapla_aktif: boolean;
   model: string;
+  gecikme_saniye: number;
+  /** O an yayında olan hikaye / gönderi açıklaması. */
+  aktif_hikaye_konusu: string;
+  /** Kalp / emoji / "ben", "+" gibi işaretleri bağış isteği olarak algıla. */
+  hikaye_isaret_modu: boolean;
+  /** Bağış niyeti gösterenlerin otomatik ekleneceği kampanya. */
+  aktif_kampanya_id: string;
+  sistem_talimati: string;
   openrouter_api_key: string;
   instagram_access_token: string;
   instagram_verify_token: string;
-  guncel_durum: string;
-  sistem_talimati: string;
+  /** ManyChat API anahtarı (varsa cevaplar API ile, gecikmeli gönderilir). */
+  manychat_api_key: string;
+  /** `/api/manychat` ucunu koruyan gizli anahtar (`?token=` veya `X-Dm-Token`). */
+  manychat_gizli_anahtar: string;
 };
 
-export type DmDurum = "cevaplandi" | "insana_devredildi" | "test" | "hata";
+export type KampanyaDurum = "hazirlik" | "tamamlandi";
 
-export type DmKayit = {
+export type DmKampanya = {
   id: string;
+  baslik: string;
+  cocuk_bilgisi: string;
+  durum: KampanyaDurum;
+  teslimat_gorselleri: string[];
+  tesekkur_mesaji_sablonu: string;
+  bagisci_id_listesi: string[];
+  /** Teşekkür + fotoğraf gönderimi tamamlanan bağışçılar (tekrar gönderimi önler). */
+  tesekkur_gonderilenler: string[];
+  created_at: string;
+};
+
+export type KisiKategori = "bagisci" | "yardim_isteyen" | "genel";
+export type DmKanal = "instagram" | "manychat";
+
+export type DmKisi = {
+  /** Instagram sender_id veya ManyChat subscriber_id. */
+  id: string;
+  kanal: DmKanal;
+  username: string;
+  ad_soyad: string;
+  kategori: KisiKategori;
+  /** Yapay zekanın kişi hakkında tuttuğu kısa, güncel özet. */
+  ozet_hafiza: string;
+  ilgili_kampanyalar: string[];
+  /** true ise AI bu kişiye cevap vermez (yönetici devraldı). */
+  bot_durduruldu: boolean;
+  /** AI emin olamadı / ek-dekont geldi: yönetici bakmalı. */
+  insan_bekliyor: boolean;
+  son_mesaj_tarihi: string;
+  son_mesaj: string;
+  created_at: string;
+};
+
+export type MesajYon = "gelen" | "ai_giden" | "admin_giden";
+export type MesajTur =
+  | "dm"
+  | "hikaye_yaniti"
+  | "hikaye_paylasimi"
+  | "yorum"
+  | "tepki"
+  | "ek"
+  | "kampanya_tesekkur";
+
+export type DmMesaj = {
+  id: string;
+  kisi_id: string;
+  yon: MesajYon;
+  mesaj: string;
+  gorsel_url: string | null;
+  kampanya_id: string | null;
   tarih: string;
-  gonderen_id: string | null;
-  kullanici_mesaji: string;
-  ai_cevabi: string;
-  durum: DmDurum;
+  tur: MesajTur;
+  /** Instagram mesaj kimliği (gelen mesajın veya bizim gönderimimizin). */
+  mid?: string;
+  /** Yorumlar için Instagram yorum kimliği. */
+  yorum_id?: string;
+  durum?: "gonderildi" | "insana_devredildi" | "hata" | "bekliyor";
   not?: string;
-  /** Botun Instagram'a gönderdiği mesajın kimliği (echo ayırt etmek için). */
-  gonderilen_mid?: string;
-  /** Yöneticinin telefondan elle yazdığı cevap (echo ile öğrenildi). */
-  admin_cevabi?: string;
 };
 
 export type HafizaKaynak = "instagram_admin" | "panel_ogreti";
@@ -58,35 +131,97 @@ export type DmHafiza = {
   kaynak: HafizaKaynak;
 };
 
-export type SohbetMesaji = { role: "user" | "assistant"; content: string };
+/* ------------------------------------------------------------------ */
+/* Varsayılanlar                                                       */
+/* ------------------------------------------------------------------ */
 
 export const VARSAYILAN_MODEL = "anthropic/claude-sonnet-5.5";
+export const MODEL_SECENEKLERI = [
+  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-opus-5.5",
+  "anthropic/claude-fable-5.2",
+  "google/gemini-4-argon",
+  "openai/gpt-6.2-sol",
+] as const;
 const ESKI_VARSAYILAN_MODEL = "google/gemini-2.5-flash";
+
+export const BAGIS_LINKI = "cocuklarusumesindestek.com";
+export const IBAN_ALICI = "Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği";
+export const IBAN = "TR36 0001 0011 5098 1058 3050 01";
 
 const KURAL_TEKRAR_YOK =
   "Önceki mesajlarda söylediğin bilgileri (annesini kaybettiği, Mardin'de yaşadığı vb.) her mesajda tekrar tekrar yazma! Sadece sorulan yeni soruya gerçek bir insan gibi kısa, doğal ve doğrudan cevap ver.";
-const KURAL_IBAN =
-  "Kullanıcı web sitesinde bağış yapamadığını, hata aldığını veya doğrudan IBAN istediğini söylerse asla 'yoğunluk var' diye geçiştirme; sitede 'Ödemeye Geç' butonuna basabileceğini söyle ve doğrudan resmi banka bilgilerimizi paylaş:\nAlıcı: Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği\nZiraat Bankası TL IBAN: TR36 0001 0011 5098 1058 3050 01";
-const IBAN_ISARETI = "TR36 0001 0011 5098 1058 3050 01";
+const KURAL_IBAN = `Kullanıcı web sitesinde bağış yapamadığını, hata aldığını veya doğrudan IBAN istediğini söylerse asla 'yoğunluk var' diye geçiştirme; sitede 'Ödemeye Geç' butonuna basabileceğini söyle ve doğrudan resmi banka bilgilerimizi paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`;
+
+const VARSAYILAN_TALIMAT =
+  "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabının yöneticisisin. Asla yapay zeka veya bot olduğunu söyleme, gerçek bir insan gibi samimi, sıcak ve kısa (en fazla 1-2 cümle) cevap ver.\nKURALLAR:\n1. Resmi veya robotik cümleler ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') KESİNLİKLE KULLANMA. 'Güzel kalpli kardeşim 🤍', 'Allah razı olsun 🌸', 'Çok geçmiş olsun ablacım/kardeşim 😔' gibi doğal ve içten konuş.\n2. Bağış / Destek soranlara: 'Allah razı olsun güzel kalbinizden 🤍 Profilimizdeki linkten (cocuklarusumesindestek.com) hem çalışmalarımızı görebilir hem de güvenle destek olabilirsiniz 🌸' de.\n3. Yardım / erzak / eşya talep edenlere: 'Çok geçmiş olsun 😔 Mesajlar burada çok yoğun olduğu için kaybolabiliyor, profilimizdeki siteden (cocuklarusumesindestek.com) Yardım Talebi bölümünü doldurursanız ekibimiz sırayla dönüş yapıyor 🤍' de.\n4. Elden kıyafet/eşya göndermek isteyenlere: Şu an lojistik ve kargo maliyeti sebebiyle ikinci el eşya kabul edemediğimizi, çocukların bedenlerine göre sıfır alıp ulaştırdığımızı çok nazikçe söyle.\n5. Eğer mesaj karmaşıksa, dekont gönderiyorsa, tepkiliyse veya emin değilsen SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma.\n6. " +
+  KURAL_TEKRAR_YOK +
+  "\n7. " +
+  KURAL_IBAN;
 
 export const VARSAYILAN_AYARLAR: DmAyarlar = {
   surum: AYAR_SURUMU,
   aktif: true,
-  gecikme_saniye: 8,
+  yorum_cevapla_aktif: false,
   model: VARSAYILAN_MODEL,
+  gecikme_saniye: 8,
+  aktif_hikaye_konusu:
+    "Yırtık Galatasaray formalı çocuğumuz ve hasta dedesi için yatak isteyen kızımız",
+  hikaye_isaret_modu: true,
+  aktif_kampanya_id: "kmp-galatasaray-formali",
+  sistem_talimati: VARSAYILAN_TALIMAT,
   openrouter_api_key: "",
   instagram_access_token: "",
   instagram_verify_token: "cocuklar_usumesin_2026",
-  guncel_durum:
-    "Şu an 9 yaşındaki annesi olmayan kızımızın odasını en sevdiği pembe renge boyuyoruz, inşallah yarın da yeni eşyaları gelecek ve odasını kuracağız.",
-  sistem_talimati:
-    "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabının yöneticisisin. Asla yapay zeka veya bot olduğunu söyleme, gerçek bir insan gibi samimi, sıcak ve kısa (en fazla 1-2 cümle) cevap ver.\nKURALLAR:\n1. Resmi veya robotik cümleler ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') KESİNLİKLE KULLANMA. 'Güzel kalpli kardeşim 🤍', 'Allah razı olsun 🌸', 'Çok geçmiş olsun ablacım/kardeşim 😔' gibi doğal ve içten konuş.\n2. Bağış / Destek soranlara: 'Allah razı olsun güzel kalbinizden 🤍 Profilimizdeki linkten (cocuklarusumesindestek.com) hem çalışmalarımızı görebilir hem de güvenle destek olabilirsiniz 🌸' de.\n3. Yardım / erzak / eşya talep edenlere: 'Çok geçmiş olsun 😔 Mesajlar burada çok yoğun olduğu için kaybolabiliyor, profilimizdeki siteden (cocuklarusumesindestek.com) Yardım Talebi bölümünü doldurursanız ekibimiz sırayla dönüş yapıyor 🤍' de.\n4. Elden kıyafet/eşya göndermek isteyenlere: Şu an lojistik ve kargo maliyeti sebebiyle ikinci el eşya kabul edemediğimizi, çocukların bedenlerine göre sıfır alıp ulaştırdığımızı çok nazikçe söyle.\n5. Eğer mesaj karmaşıksa, dekont gönderiyorsa, tepkiliyse veya emin değilsen SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma.\n6. " +
-    KURAL_TEKRAR_YOK +
-    "\n7. " +
-    KURAL_IBAN,
+  manychat_api_key: "",
+  manychat_gizli_anahtar: "",
 };
 
+function baslangicKampanyalari(): DmKampanya[] {
+  const simdi = new Date().toISOString();
+  const temel = {
+    durum: "hazirlik" as const,
+    teslimat_gorselleri: [],
+    bagisci_id_listesi: [],
+    tesekkur_gonderilenler: [],
+    created_at: simdi,
+  };
+  return [
+    {
+      ...temel,
+      id: "kmp-hasta-dede-yatagi",
+      baslik: "Hasta Dede Yatağı & Işıklı Pembe Ayakkabı",
+      cocuk_bilgisi:
+        "Hasta dedesine bakan kızımız dedesi için ortopedik yatak, kendisi için de ışıklı pembe ayakkabı istedi.",
+      tesekkur_mesaji_sablonu:
+        "Allah razı olsun güzel kalbinizden 🤍 Sizin desteğinizle dedemizin yatağı ve kızımızın ışıklı pembe ayakkabıları ulaştı 🌸 Fotoğrafları sizinle paylaşmak istedik.",
+    },
+    {
+      ...temel,
+      id: "kmp-galatasaray-formali",
+      baslik: "Yırtık Galatasaray Formalı Çocuğumuz",
+      cocuk_bilgisi:
+        "Yırtık Galatasaray formasıyla gezen çocuğumuza yeni forma, mont ve kışlık ihtiyaçları alınıyor.",
+      tesekkur_mesaji_sablonu:
+        "Allah razı olsun 🤍 Desteğinizle Galatasaray formalı çocuğumuz yeni formasına ve kışlıklarına kavuştu 💛❤️ Mutluluğunu fotoğraflarla paylaşmak istedik.",
+    },
+    {
+      ...temel,
+      id: "kmp-9-yas-dogum-gunu",
+      baslik: "9 Yaş Doğum Günü & Oda Yenileme",
+      cocuk_bilgisi:
+        "Annesi olmayan 9 yaşındaki kızımızın odası en sevdiği pembe renge boyanıp yenileniyor, doğum günü kutlanıyor.",
+      tesekkur_mesaji_sablonu:
+        "Güzel kalpli kardeşim 🤍 Sizin sayenizde kızımızın pembe odası hazır ve doğum günü kutlandı 🎂🌸 Fotoğrafları sizinle paylaşmak istedik.",
+    },
+  ];
+}
+
 export const INSANA_DEVRET = "[INSANA_DEVRET]";
+
+/* ------------------------------------------------------------------ */
+/* Depolama çekirdeği                                                  */
+/* ------------------------------------------------------------------ */
 
 let bucketHazir = false;
 
@@ -112,10 +247,9 @@ async function istemci(): Promise<SupabaseClient> {
  * Aynı dosyanın üzerine tekrar tekrar yazmak, Storage tarafındaki önbellek
  * nedeniyle bir süre ESKİ içeriğin okunmasına yol açabiliyor (test edildi).
  * Bu yüzden her yazım benzersiz adlı YENİ bir sürüm dosyası oluşturur
- * (`sistem/dm_gecmisi/<zaman>-<rastgele>.json`); okuma, tutarlı olan
- * `list()` (veritabanı sorgusu) ile en yeni sürümü bulup onu indirir.
- * Eski sürümler arka planda silinir. Sürüm klasörü henüz yoksa eski tek
- * dosya (`sistem/dm_gecmisi.json`) okunur — mevcut kayıtlar böylece taşınır.
+ * (`<klasor>/<zaman>-<rastgele>.json`); okuma, tutarlı olan `list()`
+ * (veritabanı sorgusu) ile en yeni sürümü bulup onu indirir. Eski sürümler
+ * arka planda silinir. Sürüm klasörü yoksa eski tek dosya okunur.
  */
 const SAKLANAN_SURUM = 3;
 
@@ -146,11 +280,20 @@ async function indir<T>(admin: SupabaseClient, yol: string): Promise<T | null> {
   }
 }
 
+/**
+ * En yeni sürümü okur. Hiç kayıt yoksa null döner; kayıt VAR ama okunamıyorsa
+ * hata fırlatır — böylece geçici bir ağ hatası "boş liste" sanılıp üzerine
+ * yazılarak veri kaybına yol açmaz.
+ */
 async function jsonOku<T>(admin: SupabaseClient, yol: string): Promise<T | null> {
   const klasor = surumKlasoru(yol);
-  const [enYeni] = await surumleriListele(admin, klasor);
-  if (enYeni) return indir<T>(admin, `${klasor}/${enYeni}`);
-  return indir<T>(admin, yol); // eski tek dosya düzeni
+  const surumler = await surumleriListele(admin, klasor);
+  if (surumler.length === 0) return indir<T>(admin, yol); // eski tek dosya düzeni
+  for (const ad of surumler.slice(0, 2)) {
+    const veri = await indir<T>(admin, `${klasor}/${ad}`);
+    if (veri !== null) return veri;
+  }
+  throw new Error(`Kayıt okunamadı: ${klasor}`);
 }
 
 async function jsonYaz(admin: SupabaseClient, yol: string, veri: unknown) {
@@ -158,14 +301,13 @@ async function jsonYaz(admin: SupabaseClient, yol: string, veri: unknown) {
   const ad = `${String(Date.now()).padStart(15, "0")}-${crypto.randomUUID().slice(0, 8)}.json`;
   const { error } = await admin.storage
     .from(BUCKET)
-    .upload(`${klasor}/${ad}`, new Blob([JSON.stringify(veri, null, 2)], { type: "application/json" }), {
+    .upload(`${klasor}/${ad}`, new Blob([JSON.stringify(veri)], { type: "application/json" }), {
       upsert: false,
       contentType: "application/json",
       cacheControl: "0",
     });
   if (error) throw new Error(`Kayıt yazılamadı: ${error.message}`);
 
-  // Eski sürümleri temizle (en yeni birkaç tanesi güvenlik için kalır).
   const eskiler = (await surumleriListele(admin, klasor)).slice(SAKLANAN_SURUM);
   if (eskiler.length) {
     const { error: silmeHatasi } = await admin.storage
@@ -175,44 +317,79 @@ async function jsonYaz(admin: SupabaseClient, yol: string, veri: unknown) {
   }
 }
 
-function ayarlariNormallestir(ham: Partial<DmAyarlar> | null): DmAyarlar {
+async function listeOku<T>(admin: SupabaseClient, yol: string): Promise<T[]> {
+  const liste = await jsonOku<T[]>(admin, yol);
+  return Array.isArray(liste) ? liste : [];
+}
+
+/** Dosya yolunda güvenle kullanılabilecek kişi kimliği; geçersizse null. */
+export function kisiIdTemizle(deger: unknown): string | null {
+  const id = typeof deger === "number" ? String(deger) : typeof deger === "string" ? deger.trim() : "";
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : null;
+}
+
+const temizMetin = (d: unknown, sinir: number) => (typeof d === "string" ? d.trim().slice(0, sinir) : "");
+const metinDizisi = (d: unknown, sinir = 500) =>
+  Array.isArray(d) ? [...new Set(d.filter((x): x is string => typeof x === "string" && x.trim() !== ""))].slice(0, sinir) : [];
+
+/* ------------------------------------------------------------------ */
+/* Ayarlar                                                             */
+/* ------------------------------------------------------------------ */
+
+type HamAyar = Partial<DmAyarlar> & { guncel_durum?: string };
+
+function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
   const a = { ...VARSAYILAN_AYARLAR, ...(ham ?? {}) };
   const gecikme = Number(a.gecikme_saniye);
   return {
     surum: AYAR_SURUMU,
     aktif: Boolean(a.aktif),
-    gecikme_saniye: Number.isFinite(gecikme) ? Math.min(Math.max(Math.round(gecikme), 0), 60) : 8,
+    yorum_cevapla_aktif: Boolean(a.yorum_cevapla_aktif),
     model: String(a.model ?? "").trim() || VARSAYILAN_MODEL,
+    gecikme_saniye: Number.isFinite(gecikme) ? Math.min(Math.max(Math.round(gecikme), 0), 60) : 8,
+    aktif_hikaye_konusu: String(a.aktif_hikaye_konusu ?? ""),
+    hikaye_isaret_modu: a.hikaye_isaret_modu !== false,
+    aktif_kampanya_id: String(a.aktif_kampanya_id ?? ""),
+    sistem_talimati: String(a.sistem_talimati ?? ""),
     openrouter_api_key: String(a.openrouter_api_key ?? ""),
     instagram_access_token: String(a.instagram_access_token ?? ""),
     instagram_verify_token: String(a.instagram_verify_token ?? ""),
-    guncel_durum: String(a.guncel_durum ?? ""),
-    sistem_talimati: String(a.sistem_talimati ?? ""),
+    manychat_api_key: String(a.manychat_api_key ?? ""),
+    manychat_gizli_anahtar: String(a.manychat_gizli_anahtar ?? ""),
   };
 }
 
 /**
- * Sürüm 1 kayıtlarını yükseltir: eski varsayılan modeli Claude Sonnet 5.5'e
- * taşır, talimata tekrar-etmeme ve IBAN kurallarını ekler, IBAN sorularını
- * insana devreden eski ifadeleri düzeltir.
+ * Eski kayıtları yükseltir:
+ * - v1: eski varsayılan modeli Claude Sonnet 5.5'e taşır, tekrar-etmeme ve IBAN kurallarını ekler.
+ * - v2: `guncel_durum` alanı `aktif_hikaye_konusu`'na taşınır; yeni alanlar varsayılanla gelir.
  */
-function surumYukselt(ham: Partial<DmAyarlar>): Partial<DmAyarlar> {
+function surumYukselt(ham: HamAyar): HamAyar {
   const yeni = { ...ham };
-  if (!yeni.model || yeni.model === ESKI_VARSAYILAN_MODEL) yeni.model = VARSAYILAN_MODEL;
-
-  let talimat = typeof yeni.sistem_talimati === "string" ? yeni.sistem_talimati : "";
-  if (talimat) {
-    talimat = talimat
-      .replace("2. Bağış / IBAN / Destek soranlara:", "2. Bağış / Destek soranlara:")
-      .replace("dekont/hesap soruyorsa", "dekont gönderiyorsa");
-    const ekler: string[] = [];
-    if (!talimat.includes("tekrar tekrar yazma")) ekler.push(KURAL_TEKRAR_YOK);
-    if (!talimat.includes(IBAN_ISARETI)) ekler.push(KURAL_IBAN);
-    const sonNumara = Math.max(0, ...[...talimat.matchAll(/^(\d+)\./gm)].map((m) => Number(m[1])));
-    ekler.forEach((kural, i) => {
-      talimat += `\n${sonNumara + i + 1}. ${kural}`;
-    });
-    yeni.sistem_talimati = talimat;
+  const surum = ham.surum ?? 1;
+  if (surum < 2) {
+    if (!yeni.model || yeni.model === ESKI_VARSAYILAN_MODEL) yeni.model = VARSAYILAN_MODEL;
+    let talimat = typeof yeni.sistem_talimati === "string" ? yeni.sistem_talimati : "";
+    if (talimat) {
+      talimat = talimat
+        .replace("2. Bağış / IBAN / Destek soranlara:", "2. Bağış / Destek soranlara:")
+        .replace("dekont/hesap soruyorsa", "dekont gönderiyorsa");
+      const ekler: string[] = [];
+      if (!talimat.includes("tekrar tekrar yazma")) ekler.push(KURAL_TEKRAR_YOK);
+      if (!talimat.includes(IBAN)) ekler.push(KURAL_IBAN);
+      const sonNumara = Math.max(0, ...[...talimat.matchAll(/^(\d+)\./gm)].map((m) => Number(m[1])));
+      ekler.forEach((kural, i) => {
+        talimat += `\n${sonNumara + i + 1}. ${kural}`;
+      });
+      yeni.sistem_talimati = talimat;
+    }
+  }
+  if (surum < 3) {
+    const eski = typeof yeni.guncel_durum === "string" ? yeni.guncel_durum.trim() : "";
+    if (!yeni.aktif_hikaye_konusu) {
+      yeni.aktif_hikaye_konusu = eski || VARSAYILAN_AYARLAR.aktif_hikaye_konusu;
+    }
+    delete yeni.guncel_durum;
   }
   yeni.surum = AYAR_SURUMU;
   return yeni;
@@ -222,7 +399,7 @@ function surumYukselt(ham: Partial<DmAyarlar>): Partial<DmAyarlar> {
 export async function ayarlariOku(): Promise<DmAyarlar> {
   try {
     const admin = await istemci();
-    const ham = await jsonOku<Partial<DmAyarlar>>(admin, AYAR_YOLU);
+    const ham = await jsonOku<HamAyar>(admin, AYAR_YOLU);
     if (ham && (ham.surum ?? 1) < AYAR_SURUMU) {
       const yukseltilmis = ayarlariNormallestir(surumYukselt(ham));
       await jsonYaz(admin, AYAR_YOLU, yukseltilmis).catch((err) =>
@@ -250,72 +427,315 @@ export function etkinAnahtarlar(ayar: DmAyarlar) {
   return {
     openrouter: ayar.openrouter_api_key || process.env.OPENROUTER_API_KEY || "",
     instagram: ayar.instagram_access_token || process.env.INSTAGRAM_ACCESS_TOKEN || "",
+    manychat: ayar.manychat_api_key || process.env.MANYCHAT_API_KEY || "",
+    manychatGizli: ayar.manychat_gizli_anahtar || process.env.MANYCHAT_WEBHOOK_TOKEN || "",
   };
 }
 
 /* ------------------------------------------------------------------ */
-/* Geçmiş                                                              */
+/* Kampanyalar                                                         */
 /* ------------------------------------------------------------------ */
 
-export async function gecmisiOku(): Promise<DmKayit[]> {
+function kampanyaNormallestir(k: Partial<DmKampanya>): DmKampanya | null {
+  const id = kisiIdTemizle(k.id);
+  if (!id) return null;
+  return {
+    id,
+    baslik: temizMetin(k.baslik, 200) || "Adsız kampanya",
+    cocuk_bilgisi: temizMetin(k.cocuk_bilgisi, 3000),
+    durum: k.durum === "tamamlandi" ? "tamamlandi" : "hazirlik",
+    teslimat_gorselleri: metinDizisi(k.teslimat_gorselleri, 10).filter((u) => /^https:\/\//.test(u)),
+    tesekkur_mesaji_sablonu: temizMetin(k.tesekkur_mesaji_sablonu, 2000),
+    bagisci_id_listesi: metinDizisi(k.bagisci_id_listesi, 5000),
+    tesekkur_gonderilenler: metinDizisi(k.tesekkur_gonderilenler, 5000),
+    created_at: typeof k.created_at === "string" ? k.created_at : new Date().toISOString(),
+  };
+}
+
+async function kampanyalariHam(admin: SupabaseClient): Promise<DmKampanya[]> {
+  const ham = await jsonOku<Partial<DmKampanya>[]>(admin, KAMPANYA_YOLU);
+  if (!Array.isArray(ham)) {
+    // İlk kullanım (hiç kayıt yok): başlangıç kampanyaları oluşturulur.
+    const ilk = baslangicKampanyalari();
+    await jsonYaz(admin, KAMPANYA_YOLU, ilk).catch((err) =>
+      console.error("Başlangıç kampanyaları yazılamadı:", err)
+    );
+    return ilk;
+  }
+  return ham.map(kampanyaNormallestir).filter((k): k is DmKampanya => k !== null);
+}
+
+export async function kampanyalariOku(): Promise<DmKampanya[]> {
   try {
-    const admin = await istemci();
-    const liste = await jsonOku<DmKayit[]>(admin, GECMIS_YOLU);
-    return Array.isArray(liste) ? liste : [];
+    return await kampanyalariHam(await istemci());
   } catch (err) {
-    console.error("DM geçmişi okunamadı:", err);
+    console.error("DM kampanyaları okunamadı:", err);
     return [];
   }
 }
 
-export async function gecmiseEkle(
-  kayit: Omit<DmKayit, "id" | "tarih">
-): Promise<DmKayit> {
-  const tam: DmKayit = { id: crypto.randomUUID(), tarih: new Date().toISOString(), ...kayit };
-  try {
-    const admin = await istemci();
-    const liste = (await jsonOku<DmKayit[]>(admin, GECMIS_YOLU)) ?? [];
-    await jsonYaz(admin, GECMIS_YOLU, [tam, ...(Array.isArray(liste) ? liste : [])].slice(0, GECMIS_SINIRI));
-  } catch (err) {
-    console.error("DM geçmişine yazılamadı:", err);
-  }
-  return tam;
-}
-
-export async function gecmisKaydiGuncelle(id: string, alanlar: Partial<DmKayit>) {
-  try {
-    const admin = await istemci();
-    const liste = (await jsonOku<DmKayit[]>(admin, GECMIS_YOLU)) ?? [];
-    if (!Array.isArray(liste)) return;
-    await jsonYaz(
-      admin,
-      GECMIS_YOLU,
-      liste.map((k) => (k.id === id ? { ...k, ...alanlar } : k))
-    );
-  } catch (err) {
-    console.error("DM geçmiş kaydı güncellenemedi:", err);
-  }
-}
-
-export async function gecmisiTemizle() {
+/** Kampanya listesini okuyup verilen fonksiyonla değiştirir ve yazar. */
+export async function kampanyalariDegistir(
+  fn: (liste: DmKampanya[]) => DmKampanya[]
+): Promise<DmKampanya[]> {
   const admin = await istemci();
-  await jsonYaz(admin, GECMIS_YOLU, []);
+  const yeni = fn(await kampanyalariHam(admin))
+    .map(kampanyaNormallestir)
+    .filter((k): k is DmKampanya => k !== null);
+  await jsonYaz(admin, KAMPANYA_YOLU, yeni);
+  return yeni;
 }
 
-/** Bir kullanıcıyla geçmişteki son konuşmayı OpenRouter mesaj dizisine çevirir. */
-export function kullaniciSohbeti(gecmis: DmKayit[], gonderenId: string, adet = 6): SohbetMesaji[] {
-  const sinir = Date.now() - 3 * 24 * 60 * 60 * 1000;
-  return gecmis
-    .filter((k) => k.gonderen_id === gonderenId && Date.parse(k.tarih) > sinir)
-    .slice(0, adet)
-    .reverse()
-    .flatMap((k): SohbetMesaji[] => {
-      const cevap = k.admin_cevabi || (k.durum === "cevaplandi" ? k.ai_cevabi : "");
-      const parcalar: SohbetMesaji[] = [];
-      if (k.kullanici_mesaji) parcalar.push({ role: "user", content: k.kullanici_mesaji });
-      if (cevap) parcalar.push({ role: "assistant", content: cevap });
-      return parcalar;
+export function yeniKampanyaId(baslik: string): string {
+  const kok = baslik
+    .toLocaleLowerCase("tr")
+    .replace(/[çğıöşü]/g, (h) => ({ ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u" })[h] ?? h)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 30);
+  return `kmp-${kok || "kampanya"}-${crypto.randomUUID().slice(0, 6)}`;
+}
+
+/** Kişiyi kampanyanın bağışçı listesine ve kişinin ilgili kampanyalarına ekler. */
+export async function kampanyayaBagisciEkle(kampanyaId: string, kisiId: string) {
+  const kampanyalar = await kampanyalariHam(await istemci());
+  const kampanya = kampanyalar.find((k) => k.id === kampanyaId);
+  if (!kampanya) return;
+  if (!kampanya.bagisci_id_listesi.includes(kisiId)) {
+    await kampanyalariDegistir((liste) =>
+      liste.map((k) =>
+        k.id === kampanyaId ? { ...k, bagisci_id_listesi: [...k.bagisci_id_listesi, kisiId] } : k
+      )
+    );
+  }
+  await kisiGuncelle(kisiId, (k) =>
+    k.ilgili_kampanyalar.includes(kampanyaId)
+      ? {}
+      : { ilgili_kampanyalar: [...k.ilgili_kampanyalar, kampanyaId] }
+  );
+}
+
+export async function kampanyadanBagisciCikar(kampanyaId: string, kisiId: string) {
+  await kampanyalariDegistir((liste) =>
+    liste.map((k) =>
+      k.id === kampanyaId
+        ? { ...k, bagisci_id_listesi: k.bagisci_id_listesi.filter((b) => b !== kisiId) }
+        : k
+    )
+  );
+  await kisiGuncelle(kisiId, (k) => ({
+    ilgili_kampanyalar: k.ilgili_kampanyalar.filter((x) => x !== kampanyaId),
+  }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Kişiler (CRM)                                                       */
+/* ------------------------------------------------------------------ */
+
+function kisiNormallestir(k: Partial<DmKisi>): DmKisi | null {
+  const id = kisiIdTemizle(k.id);
+  if (!id) return null;
+  const simdi = new Date().toISOString();
+  return {
+    id,
+    kanal: k.kanal === "manychat" ? "manychat" : "instagram",
+    username: temizMetin(k.username, 60).replace(/^@+/, ""),
+    ad_soyad: temizMetin(k.ad_soyad, 120),
+    kategori: k.kategori === "bagisci" || k.kategori === "yardim_isteyen" ? k.kategori : "genel",
+    ozet_hafiza: temizMetin(k.ozet_hafiza, 1500),
+    ilgili_kampanyalar: metinDizisi(k.ilgili_kampanyalar, 50),
+    bot_durduruldu: Boolean(k.bot_durduruldu),
+    insan_bekliyor: Boolean(k.insan_bekliyor),
+    son_mesaj_tarihi: typeof k.son_mesaj_tarihi === "string" ? k.son_mesaj_tarihi : simdi,
+    son_mesaj: temizMetin(k.son_mesaj, 160),
+    created_at: typeof k.created_at === "string" ? k.created_at : simdi,
+  };
+}
+
+const kisiSirala = (a: DmKisi, b: DmKisi) => Date.parse(b.son_mesaj_tarihi) - Date.parse(a.son_mesaj_tarihi);
+
+async function kisileriHam(admin: SupabaseClient): Promise<DmKisi[]> {
+  const ham = await jsonOku<Partial<DmKisi>[]>(admin, KISI_YOLU);
+  if (!Array.isArray(ham)) return eskiGecmisiTasi(admin);
+  return ham
+    .map(kisiNormallestir)
+    .filter((k): k is DmKisi => k !== null)
+    .sort(kisiSirala);
+}
+
+export async function kisileriOku(): Promise<DmKisi[]> {
+  try {
+    return await kisileriHam(await istemci());
+  } catch (err) {
+    console.error("DM kişileri okunamadı:", err);
+    return [];
+  }
+}
+
+export async function kisiGetir(id: string): Promise<DmKisi | null> {
+  return (await kisileriOku()).find((k) => k.id === id) ?? null;
+}
+
+type KisiYamasi = Partial<Omit<DmKisi, "id">>;
+
+/**
+ * Kişiyi günceller; yoksa `varsayilan` ile oluşturur (upsert). `yama` bir
+ * fonksiyonsa en güncel kayıt üzerinden hesaplanır.
+ */
+export async function kisiGuncelle(
+  id: string,
+  yama: KisiYamasi | ((mevcut: DmKisi) => KisiYamasi),
+  varsayilan?: KisiYamasi
+): Promise<DmKisi | null> {
+  const temizId = kisiIdTemizle(id);
+  if (!temizId) return null;
+  const admin = await istemci();
+  const liste = await kisileriHam(admin);
+  const mevcut =
+    liste.find((k) => k.id === temizId) ??
+    (varsayilan ? kisiNormallestir({ ...varsayilan, id: temizId }) : null);
+  if (!mevcut) return null;
+  const degisim = typeof yama === "function" ? yama(mevcut) : yama;
+  const yeni = kisiNormallestir({ ...mevcut, ...degisim, id: temizId });
+  if (!yeni) return null;
+  const digerleri = liste.filter((k) => k.id !== temizId);
+  await jsonYaz(admin, KISI_YOLU, [yeni, ...digerleri].sort(kisiSirala).slice(0, KISI_SINIRI));
+  return yeni;
+}
+
+export async function kisiSil(id: string) {
+  const admin = await istemci();
+  const liste = await kisileriHam(admin);
+  await jsonYaz(admin, KISI_YOLU, liste.filter((k) => k.id !== id));
+  await jsonYaz(admin, mesajYolu(id), []).catch(() => {});
+}
+
+/* ------------------------------------------------------------------ */
+/* Mesajlar                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function mesajlariOku(kisiId: string): Promise<DmMesaj[]> {
+  const id = kisiIdTemizle(kisiId);
+  if (!id) return [];
+  try {
+    const admin = await istemci();
+    return await listeOku<DmMesaj>(admin, mesajYolu(id));
+  } catch (err) {
+    console.error("DM mesajları okunamadı:", err);
+    return [];
+  }
+}
+
+export type YeniMesaj = Omit<DmMesaj, "id" | "tarih" | "kisi_id" | "gorsel_url" | "kampanya_id"> &
+  Partial<Pick<DmMesaj, "gorsel_url" | "kampanya_id">>;
+
+/**
+ * Kişinin konuşmasına mesaj(lar) ekler ve CRM dizinindeki son mesaj
+ * önizlemesini günceller. `kisiYamasi` ile kişi alanları aynı anda değişir.
+ */
+export async function mesajEkle(
+  kisiId: string,
+  yeniler: YeniMesaj | YeniMesaj[],
+  kisiYamasi: KisiYamasi | ((k: DmKisi) => KisiYamasi) = {},
+  varsayilanKisi: KisiYamasi = {}
+): Promise<DmMesaj[]> {
+  const id = kisiIdTemizle(kisiId);
+  if (!id) throw new Error("Geçersiz kişi kimliği.");
+  const dizi = Array.isArray(yeniler) ? yeniler : [yeniler];
+  const tarih = Date.now();
+  const tamlar: DmMesaj[] = dizi.map((m, i) => ({
+    gorsel_url: null,
+    kampanya_id: null,
+    ...m,
+    mesaj: m.mesaj.slice(0, 4000),
+    id: crypto.randomUUID(),
+    kisi_id: id,
+    // Aynı anda eklenen mesajların sırası korunsun.
+    tarih: new Date(tarih + i).toISOString(),
+  }));
+
+  const admin = await istemci();
+  const mevcut = await listeOku<DmMesaj>(admin, mesajYolu(id));
+  await jsonYaz(admin, mesajYolu(id), [...mevcut, ...tamlar].slice(-KISI_MESAJ_SINIRI));
+
+  const son = tamlar[tamlar.length - 1];
+  const onizleme = son.mesaj || (son.gorsel_url ? "📷 Görsel" : "");
+  await kisiGuncelle(
+    id,
+    (k) => ({
+      ...(typeof kisiYamasi === "function" ? kisiYamasi(k) : kisiYamasi),
+      son_mesaj: `${son.yon === "gelen" ? "" : "Siz: "}${onizleme}`,
+      son_mesaj_tarihi: son.tarih,
+    }),
+    { kanal: "instagram", ...varsayilanKisi }
+  );
+  return tamlar;
+}
+
+/** Var olan bir mesajın alanlarını günceller (ör. gönderim durumu, mid). */
+export async function mesajGuncelle(kisiId: string, mesajId: string, alanlar: Partial<DmMesaj>) {
+  const id = kisiIdTemizle(kisiId);
+  if (!id) return;
+  const admin = await istemci();
+  const liste = await listeOku<DmMesaj>(admin, mesajYolu(id));
+  await jsonYaz(
+    admin,
+    mesajYolu(id),
+    liste.map((m) => (m.id === mesajId ? { ...m, ...alanlar, id: m.id, kisi_id: id } : m))
+  );
+}
+
+/**
+ * Eski tek dosyalık geçmişi (`dm_gecmisi`, v2) kişi bazlı yapıya bir kez taşır.
+ * Hiç geçmiş yoksa boş dizin yazılır ki taşıma tekrar denenmesin.
+ */
+type EskiKayit = {
+  tarih: string;
+  gonderen_id: string | null;
+  kullanici_mesaji: string;
+  ai_cevabi: string;
+  durum: string;
+  admin_cevabi?: string;
+  gonderilen_mid?: string;
+};
+
+async function eskiGecmisiTasi(admin: SupabaseClient): Promise<DmKisi[]> {
+  const eski = await listeOku<EskiKayit>(admin, ESKI_GECMIS_YOLU);
+  const gruplar = new Map<string, EskiKayit[]>();
+  for (const k of eski) {
+    const id = kisiIdTemizle(k.gonderen_id);
+    if (!id || id === "admin-test") continue;
+    gruplar.set(id, [...(gruplar.get(id) ?? []), k]);
+  }
+
+  const kisiler: DmKisi[] = [];
+  for (const [id, kayitlar] of gruplar) {
+    const mesajlar: DmMesaj[] = [];
+    for (const k of [...kayitlar].reverse()) {
+      const temel = { kisi_id: id, gorsel_url: null, kampanya_id: null, tur: "dm" as const };
+      mesajlar.push({ ...temel, id: crypto.randomUUID(), yon: "gelen", mesaj: k.kullanici_mesaji, tarih: k.tarih });
+      if (k.durum === "cevaplandi" && k.ai_cevabi) {
+        mesajlar.push({ ...temel, id: crypto.randomUUID(), yon: "ai_giden", mesaj: k.ai_cevabi, tarih: k.tarih, mid: k.gonderilen_mid, durum: "gonderildi" });
+      }
+      if (k.admin_cevabi) {
+        mesajlar.push({ ...temel, id: crypto.randomUUID(), yon: "admin_giden", mesaj: k.admin_cevabi, tarih: k.tarih });
+      }
+    }
+    await jsonYaz(admin, mesajYolu(id), mesajlar).catch(() => {});
+    const son = mesajlar[mesajlar.length - 1];
+    const kisi = kisiNormallestir({
+      id,
+      kanal: "instagram",
+      insan_bekliyor: kayitlar[0]?.durum === "insana_devredildi",
+      son_mesaj: son?.mesaj ?? "",
+      son_mesaj_tarihi: son?.tarih,
+      created_at: kayitlar[kayitlar.length - 1]?.tarih,
     });
+    if (kisi) kisiler.push(kisi);
+  }
+  kisiler.sort(kisiSirala);
+  await jsonYaz(admin, KISI_YOLU, kisiler).catch((err) => console.error("Eski DM geçmişi taşınamadı:", err));
+  return kisiler;
 }
 
 /* ------------------------------------------------------------------ */
@@ -329,8 +749,7 @@ function soruAnahtari(soru: string): string {
 export async function hafizaOku(): Promise<DmHafiza[]> {
   try {
     const admin = await istemci();
-    const liste = await jsonOku<DmHafiza[]>(admin, HAFIZA_YOLU);
-    return Array.isArray(liste) ? liste : [];
+    return await listeOku<DmHafiza>(admin, HAFIZA_YOLU);
   } catch (err) {
     console.error("DM hafızası okunamadı:", err);
     return [];
@@ -348,9 +767,9 @@ export async function hafizayaEkle(
   if (!temizSoru || !temizCevap) throw new Error("Soru ve doğru cevap boş olamaz.");
 
   const admin = await istemci();
-  const liste = (await jsonOku<DmHafiza[]>(admin, HAFIZA_YOLU)) ?? [];
+  const liste = await listeOku<DmHafiza>(admin, HAFIZA_YOLU);
   const anahtar = soruAnahtari(temizSoru);
-  const digerleri = (Array.isArray(liste) ? liste : []).filter((h) => soruAnahtari(h.soru) !== anahtar);
+  const digerleri = liste.filter((h) => soruAnahtari(h.soru) !== anahtar);
   const kayit: DmHafiza = {
     id: crypto.randomUUID(),
     tarih: new Date().toISOString(),
@@ -365,87 +784,52 @@ export async function hafizayaEkle(
 
 export async function hafizadanSil(id: string): Promise<DmHafiza[]> {
   const admin = await istemci();
-  const liste = (await jsonOku<DmHafiza[]>(admin, HAFIZA_YOLU)) ?? [];
-  const yeni = (Array.isArray(liste) ? liste : []).filter((h) => h.id !== id);
+  const yeni = (await listeOku<DmHafiza>(admin, HAFIZA_YOLU)).filter((h) => h.id !== id);
   await jsonYaz(admin, HAFIZA_YOLU, yeni);
   return yeni;
 }
 
 /* ------------------------------------------------------------------ */
-/* Cevap üretimi                                                       */
+/* Canlı site verisi                                                   */
 /* ------------------------------------------------------------------ */
 
-function sohbetiTemizle(gecmis: unknown): SohbetMesaji[] {
-  if (!Array.isArray(gecmis)) return [];
-  return gecmis
-    .filter(
-      (m): m is SohbetMesaji =>
-        !!m &&
-        typeof m === "object" &&
-        ((m as SohbetMesaji).role === "user" || (m as SohbetMesaji).role === "assistant") &&
-        typeof (m as SohbetMesaji).content === "string" &&
-        (m as SohbetMesaji).content.trim() !== ""
-    )
-    .slice(-20)
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
-}
+export type CanliSiteVerisi = {
+  urunler: { ad: string; fiyat: number }[];
+  gonderiler: { post_url: string; likes: string; created_at: string | null }[];
+};
 
-/** OpenRouter üzerinden, konuşma geçmişi ve öğrenilmiş hafızayla cevap üretir. */
-export async function cevapUret(
-  ayar: DmAyarlar,
-  mesaj: string,
-  gecmis: unknown = []
-): Promise<string> {
-  const { openrouter } = etkinAnahtarlar(ayar);
-  if (!openrouter) throw new Error("OpenRouter API anahtarı tanımlı değil.");
+let siteOnbellegi: { zaman: number; veri: CanliSiteVerisi } | null = null;
 
-  const hafiza = (await hafizaOku()).slice(0, PROMPTA_GIDEN_HAFIZA);
-  const hafizaMetni = hafiza.length
-    ? "DAHA ÖNCE BİZİM VERDİĞİMİZ GERÇEK CEVAPLAR (Benzer sorularda bu bilgi ve üslubu birebir örnek al):\n" +
-      hafiza.map((h) => `Soru: ${h.soru}\nCevabımız: ${h.dogru_cevap}`).join("\n---\n")
-    : "";
-
-  const sistem = [
-    ayar.sistem_talimati,
-    ayar.guncel_durum
-      ? `GÜNCEL DURUM (biri 'ne yapıyorsunuz / bugün ne var' diye sorarsa bunu doğal şekilde anlat): ${ayar.guncel_durum}`
-      : "",
-    hafizaMetni,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
-  const yanit = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openrouter}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "https://cocuklarusumesindestek.com",
-      "X-Title": "Cocuklar Usumesin DM",
-    },
-    body: JSON.stringify({
-      model: ayar.model || VARSAYILAN_MODEL,
-      temperature: 0.7,
-      max_tokens: 1500,
-      messages: [
-        { role: "system", content: sistem },
-        ...sohbetiTemizle(gecmis),
-        { role: "user", content: mesaj },
-      ],
-    }),
-    signal: AbortSignal.timeout(45_000),
-  });
-
-  const veri = (await yanit.json().catch(() => null)) as {
-    choices?: { message?: { content?: string } }[];
-    error?: { message?: string };
-  } | null;
-  if (!yanit.ok) {
-    throw new Error(`OpenRouter hatası (${yanit.status}): ${veri?.error?.message ?? "bilinmiyor"}`);
+/** `urunler` ve `instagram_posts` tablolarından güncel bağlamı (60 sn önbellekli) okur. */
+export async function canliSiteVerisi(): Promise<CanliSiteVerisi> {
+  if (siteOnbellegi && Date.now() - siteOnbellegi.zaman < 60_000) return siteOnbellegi.veri;
+  const bos: CanliSiteVerisi = { urunler: [], gonderiler: [] };
+  const admin = supabaseAdminOlustur();
+  if (!admin) return bos;
+  try {
+    const [u, g] = await Promise.all([
+      admin.from("urunler").select("ad, fiyat").eq("aktif", true).order("sira", { ascending: true }).limit(30),
+      admin
+        .from("instagram_posts")
+        .select("post_url, likes, created_at")
+        .eq("is_active", true)
+        .order("created_at", { ascending: false })
+        .limit(5),
+    ]);
+    const veri: CanliSiteVerisi = {
+      urunler: (u.data ?? []).map((r) => ({ ad: String(r.ad), fiyat: Number(r.fiyat) || 0 })),
+      gonderiler: (g.data ?? []).map((r) => ({
+        post_url: String(r.post_url),
+        likes: String(r.likes ?? ""),
+        created_at: (r.created_at as string | null) ?? null,
+      })),
+    };
+    siteOnbellegi = { zaman: Date.now(), veri };
+    return veri;
+  } catch (err) {
+    console.error("Canlı site verisi okunamadı:", err);
+    return bos;
   }
-  const metin = veri?.choices?.[0]?.message?.content?.trim();
-  if (!metin) throw new Error("OpenRouter boş cevap döndürdü.");
-  return metin;
 }
 
 /** Anahtarları panelde gösterirken maskeler. */

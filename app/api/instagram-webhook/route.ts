@@ -1,19 +1,10 @@
 import { after, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import {
-  ayarlariOku,
-  cevapUret,
-  etkinAnahtarlar,
-  gecmisiOku,
-  gecmiseEkle,
-  gecmisKaydiGuncelle,
-  hafizayaEkle,
-  INSANA_DEVRET,
-  kullaniciSohbeti,
-} from "@/lib/dmStorage";
+import { ayarlariOku, kisiIdTemizle } from "@/lib/dmStorage";
+import { adminEchoIsle, gelenIsle, type GelenOlay } from "@/lib/dmBeyin";
 
 // Gecikme + yapay zeka (büyük modeller yavaş olabilir) + gönderim süresi için.
-export const maxDuration = 120;
+export const maxDuration = 180;
 
 /** Meta webhook doğrulaması. */
 export async function GET(req: Request) {
@@ -40,6 +31,8 @@ function imzaGecerli(ham: string, imza: string | null): boolean {
   return beklenen.length === gelen.length && timingSafeEqual(beklenen, gelen);
 }
 
+type Ek = { type?: string; payload?: { url?: string } };
+
 type Mesajlasma = {
   sender?: { id?: string };
   recipient?: { id?: string };
@@ -47,131 +40,79 @@ type Mesajlasma = {
     mid?: string;
     text?: string;
     is_echo?: boolean;
-    attachments?: unknown[];
+    is_deleted?: boolean;
+    attachments?: Ek[];
+    reply_to?: { story?: { url?: string; id?: string }; mid?: string };
+  };
+  reaction?: { mid?: string; action?: string; reaction?: string; emoji?: string };
+};
+
+type Degisiklik = {
+  field?: string;
+  value?: {
+    id?: string;
+    text?: string;
+    from?: { id?: string; username?: string };
+    media?: { id?: string };
   };
 };
 
-const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+type Giris = { id?: string; messaging?: Mesajlasma[]; changes?: Degisiklik[] };
 
-async function mesajGonder(token: string, aliciId: string, metin: string): Promise<string | undefined> {
-  const yanit = await fetch("https://graph.instagram.com/v21.0/me/messages", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ recipient: { id: aliciId }, message: { text: metin } }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!yanit.ok) {
-    const detay = await yanit.text().catch(() => "");
-    throw new Error(`Instagram gönderim hatası (${yanit.status}): ${detay}`);
+type Is = { kisi: string; calistir: () => Promise<unknown> };
+
+/** Mesajlaşma olayını merkezi beyne uygun iş birimine çevirir. */
+function mesajIsi(olay: Mesajlasma): Is | null {
+  const m = olay.message;
+
+  if (m?.is_echo) {
+    const kisi = kisiIdTemizle(olay.recipient?.id);
+    if (!kisi || !m.text) return null;
+    const text = m.text;
+    return { kisi, calistir: () => adminEchoIsle(kisi, text, m.mid) };
   }
-  const veri = (await yanit.json().catch(() => null)) as { message_id?: string } | null;
-  return veri?.message_id;
+
+  const kisi = kisiIdTemizle(olay.sender?.id);
+  if (!kisi) return null;
+
+  if (olay.reaction) {
+    if (olay.reaction.action !== "react") return null;
+    const emoji = olay.reaction.emoji || "❤️";
+    return {
+      kisi,
+      calistir: () => gelenIsle({ kanal: "instagram", kisi_id: kisi, metin: emoji, tur: "tepki" }, { gonder: true }),
+    };
+  }
+
+  if (!m || m.is_deleted) return null;
+  const metin = (m.text ?? "").trim();
+  const ekler = Array.isArray(m.attachments) ? m.attachments : [];
+
+  let gelen: GelenOlay;
+  if (ekler.some((e) => e.type === "story_mention")) {
+    gelen = { kanal: "instagram", kisi_id: kisi, metin: metin || "[Bizi hikayesinde etiketledi]", tur: "hikaye_paylasimi", mid: m.mid, gorsel_url: ekler[0]?.payload?.url ?? null };
+  } else if (ekler.length > 0) {
+    // Görsel / dekont / ses vb.: cevap verilmez, yönetici bakar.
+    gelen = { kanal: "instagram", kisi_id: kisi, metin: metin || "[Görsel / ek gönderildi]", tur: "ek", mid: m.mid, gorsel_url: ekler[0]?.payload?.url ?? null };
+  } else if (m.reply_to?.story) {
+    gelen = { kanal: "instagram", kisi_id: kisi, metin: metin || "❤️", tur: "hikaye_yaniti", mid: m.mid, gorsel_url: m.reply_to.story.url ?? null };
+  } else if (metin) {
+    gelen = { kanal: "instagram", kisi_id: kisi, metin, tur: "dm", mid: m.mid };
+  } else {
+    return null;
+  }
+  return { kisi, calistir: () => gelenIsle(gelen, { gonder: true }) };
 }
 
-const metinEsit = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
-
-/**
- * Yöneticinin telefondan elle yazdığı mesaj (echo): botun kendi gönderdiği
- * mesaj değilse, kullanıcının son sorusuyla birlikte hafızaya kaydedilir.
- */
-async function echoIsle(olay: Mesajlasma) {
-  const mesaj = olay.message;
-  const kullaniciId = olay.recipient?.id;
-  const metin = (mesaj?.text ?? "").trim();
-  if (!mesaj || !kullaniciId || !metin) return;
-
-  // Botun kendi gönderimi geçmişe yazılırken echo daha önce gelebilir; kısa süre beklenir.
-  await bekle(6000);
-  const gecmis = await gecmisiOku();
-  const simdi = Date.now();
-
-  const botunMesaji = gecmis.some(
-    (k) =>
-      (mesaj.mid && k.gonderilen_mid === mesaj.mid) ||
-      (k.gonderen_id === kullaniciId &&
-        k.durum === "cevaplandi" &&
-        metinEsit(k.ai_cevabi, metin) &&
-        simdi - Date.parse(k.tarih) < 10 * 60 * 1000)
-  );
-  if (botunMesaji) return;
-
-  const sonSoru = gecmis.find(
-    (k) =>
-      k.gonderen_id === kullaniciId &&
-      k.kullanici_mesaji &&
-      !k.kullanici_mesaji.startsWith("[Görsel") &&
-      simdi - Date.parse(k.tarih) < 48 * 60 * 60 * 1000
-  );
-  if (!sonSoru) return;
-
-  // Yönetici art arda birden çok mesaj yazdıysa cevaplar birleştirilir.
-  const dogruCevap = sonSoru.admin_cevabi ? `${sonSoru.admin_cevabi}\n${metin}` : metin;
-  try {
-    await hafizayaEkle(sonSoru.kullanici_mesaji, dogruCevap, "instagram_admin");
-    await gecmisKaydiGuncelle(sonSoru.id, { admin_cevabi: dogruCevap });
-  } catch (err) {
-    console.error("Yönetici cevabı hafızaya kaydedilemedi:", err);
-  }
-}
-
-async function mesajIsle(olay: Mesajlasma) {
-  const mesaj = olay.message;
-  const gonderen = olay.sender?.id ?? null;
-  if (!mesaj || !gonderen) return;
-
-  const metin = (mesaj.text ?? "").trim();
-
-  // Görsel / dekont: cevap verilmez, ekip ilgilenir.
-  if (Array.isArray(mesaj.attachments) && mesaj.attachments.length > 0) {
-    await gecmiseEkle({
-      gonderen_id: gonderen,
-      kullanici_mesaji: metin || "[Görsel / ek gönderildi]",
-      ai_cevabi: "",
-      durum: "insana_devredildi",
-      not: "Ek / dekont içeriyor",
-    });
-    return;
-  }
-  if (!metin) return;
-
-  const ayar = await ayarlariOku();
-  if (!ayar.aktif) return;
-
-  try {
-    const sohbet = kullaniciSohbeti(await gecmisiOku(), gonderen);
-    const cevap = await cevapUret(ayar, metin, sohbet);
-    if (cevap.includes(INSANA_DEVRET)) {
-      await gecmiseEkle({
-        gonderen_id: gonderen,
-        kullanici_mesaji: metin,
-        ai_cevabi: cevap,
-        durum: "insana_devredildi",
-      });
-      return;
-    }
-
-    const { instagram } = etkinAnahtarlar(ayar);
-    if (!instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
-
-    await bekle(ayar.gecikme_saniye * 1000);
-    const mid = await mesajGonder(instagram, gonderen, cevap);
-    await gecmiseEkle({
-      gonderen_id: gonderen,
-      kullanici_mesaji: metin,
-      ai_cevabi: cevap,
-      durum: "cevaplandi",
-      gonderilen_mid: mid,
-    });
-  } catch (err) {
-    console.error("Instagram DM işlenemedi:", err);
-    await gecmiseEkle({
-      gonderen_id: gonderen,
-      kullanici_mesaji: metin,
-      ai_cevabi: "",
-      durum: "hata",
-      not: err instanceof Error ? err.message.slice(0, 300) : "Bilinmeyen hata",
-    });
-  }
+/** Gönderi yorumu olayı (yalnızca başkalarının yorumları). */
+function yorumIsi(hesapId: string | undefined, d: Degisiklik): Is | null {
+  if (d.field !== "comments" || !d.value) return null;
+  const { id: yorumId, text, from } = d.value;
+  const kisi = kisiIdTemizle(from?.id);
+  // Kendi yorum cevaplarımız da webhook olarak gelir; döngüye girmemek için atlanır.
+  if (!kisi || !yorumId || !text?.trim() || from?.id === hesapId) return null;
+  const gelen: GelenOlay = { kanal: "instagram", kisi_id: kisi, username: from?.username, metin: text.trim(), tur: "yorum", mid: `yorum-${yorumId}`, yorum_id: yorumId };
+  return { kisi, calistir: () => gelenIsle(gelen, { gonder: true }) };
 }
 
 export async function POST(req: Request) {
@@ -180,21 +121,31 @@ export async function POST(req: Request) {
     return new Response("Invalid signature", { status: 401 });
   }
 
-  let govde: { entry?: { messaging?: Mesajlasma[] }[] } | null = null;
+  let govde: { entry?: Giris[] } | null = null;
   try {
     govde = JSON.parse(ham);
   } catch {
     return NextResponse.json({ ok: true });
   }
 
-  // Meta birden çok olayı tek istekte gönderebilir; hepsi sırayla işlenir.
-  const olaylar = (govde?.entry ?? []).flatMap((e) => e.messaging ?? []).filter((o) => o.message);
+  const isler = (govde?.entry ?? []).flatMap((e) => [
+    ...(e.messaging ?? []).map(mesajIsi),
+    ...(e.changes ?? []).map((d) => yorumIsi(e.id, d)),
+  ]).filter((i): i is Is => i !== null);
+
   // Meta'ya hemen 200 dönülür; gecikme ve cevap gönderimi yanıt sonrasında yapılır.
-  if (olaylar.length) {
+  // Aynı kişinin olayları sırayla (kayıt dosyası çakışmasın), farklı kişilerinki paralel işlenir.
+  if (isler.length) {
+    const kisiBasina = new Map<string, Is[]>();
+    for (const is of isler) kisiBasina.set(is.kisi, [...(kisiBasina.get(is.kisi) ?? []), is]);
     after(async () => {
-      for (const olay of olaylar) {
-        await (olay.message?.is_echo ? echoIsle(olay) : mesajIsle(olay));
-      }
+      await Promise.all(
+        [...kisiBasina.values()].map(async (sira) => {
+          for (const is of sira) {
+            await is.calistir().catch((err) => console.error("Instagram webhook olayı işlenemedi:", err));
+          }
+        })
+      );
     });
   }
   return NextResponse.json({ ok: true });

@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { govdeOku, hata, yoneticiDogrula } from "@/lib/server/adminYetki";
-import { ayarlariOku, cevapUret, gecmiseEkle, INSANA_DEVRET } from "@/lib/dmStorage";
+import { ayarlariOku, kampanyalariOku } from "@/lib/dmStorage";
+import { cevapUret, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
 
 export const maxDuration = 60;
 
 /**
- * Admin panelindeki Canlı Test Sohbeti: yalnızca yöneticiler kullanabilir.
- * Gövde: `{ mesaj, history: [{ role: 'user' | 'assistant', content }] }`
+ * Admin panelindeki Canlı Simülasyon Test Sohbeti (yalnızca yöneticiler).
+ * Gövde: `{ mesaj, history: [{ role, content }], tur?: 'dm' | 'hikaye_yaniti' | 'yorum' }`
+ * Instagram'a hiçbir şey gönderilmez ve CRM'e kayıt yazılmaz.
  */
 export async function POST(req: Request) {
   const yetki = await yoneticiDogrula(req);
@@ -15,19 +17,27 @@ export async function POST(req: Request) {
   const govde = await govdeOku(req);
   const mesaj = typeof govde?.mesaj === "string" ? govde.mesaj.trim().slice(0, 2000) : "";
   if (!mesaj) return hata("Mesaj boş olamaz.", 400);
+  const tur = govde?.tur === "hikaye_yaniti" || govde?.tur === "yorum" ? govde.tur : "dm";
 
-  const ayar = await ayarlariOku();
+  const [ayar, kampanyalar] = await Promise.all([ayarlariOku(), kampanyalariOku()]);
+  const isaret = ayar.hikaye_isaret_modu && isaretMi(mesaj);
+  const onEk = tur === "hikaye_yaniti" ? "[Hikayeye yanıt] " : tur === "yorum" ? "[Gönderiye yorum] " : "";
+
   try {
-    const cevap = await cevapUret(ayar, mesaj, govde?.history);
-    const devret = cevap.includes(INSANA_DEVRET);
-    const kayit = await gecmiseEkle({
-      gonderen_id: "admin-test",
-      kullanici_mesaji: mesaj,
-      ai_cevabi: cevap,
-      durum: "test",
-      not: devret ? "Gerçekte insana devredilirdi" : `Model: ${ayar.model}`,
+    const sohbet = [
+      ...(tur === "yorum" ? [] : sohbetiTemizle(govde?.history)),
+      { role: "user" as const, content: `${onEk}${mesaj}` },
+    ];
+    const karar = await cevapUret(ayar, sohbet, { kisi: null, tur, isaret, kampanyalar });
+    return NextResponse.json({
+      cevap: karar.cevap,
+      insana_devret: karar.devret,
+      isaret,
+      kategori: karar.kategori,
+      kampanya: kampanyalar.find((k) => k.id === karar.kampanya_id)?.baslik ?? null,
+      ozet: karar.ozet,
+      model: ayar.model,
     });
-    return NextResponse.json({ cevap, insana_devret: devret, kayit });
   } catch (err) {
     console.error("DM test cevabı üretilemedi:", err);
     return hata(err instanceof Error ? err.message : "Cevap üretilemedi.", 502);

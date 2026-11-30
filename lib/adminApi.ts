@@ -71,7 +71,7 @@ export async function adminIstek<T = unknown>(
   return veri as T;
 }
 
-export type DepolamaKlasoru = "hikayeler" | "urun-gorselleri";
+export type DepolamaKlasoru = "hikayeler" | "urun-gorselleri" | "dm-teslimat";
 
 /**
  * Dosyayı, sunucunun yalnızca yöneticiye verdiği imzalı adres üzerinden
@@ -81,14 +81,15 @@ export async function dosyaYukle(
   bucket: DepolamaKlasoru,
   dosya: File
 ): Promise<string> {
-  const { path, token, publicUrl } = await adminIstek<{
+  const { path, token, publicUrl, bucket: gercekBucket } = await adminIstek<{
     path: string;
     token: string;
     publicUrl: string;
+    bucket?: string;
   }>("yukleme", { method: "POST", body: { bucket, dosyaAdi: dosya.name } });
 
   const { error } = await supabase.storage
-    .from(bucket)
+    .from(gercekBucket || bucket)
     .uploadToSignedUrl(path, token, dosya, {
       contentType: dosya.type || undefined,
     });

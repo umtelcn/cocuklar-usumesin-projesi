@@ -1,0 +1,95 @@
+import { etkinAnahtarlar, type DmAyarlar, type DmKanal } from "@/lib/dmStorage";
+
+/**
+ * Instagram Graph API (Instagram Login, `IGAA…` token) ve ManyChat API
+ * üzerinden mesaj / görsel / yorum cevabı gönderimi.
+ */
+const IG_API = "https://graph.instagram.com/v21.0";
+const MANYCHAT_API = "https://api.manychat.com/fb/sending/sendContent";
+
+async function igPost(token: string, yol: string, govde: unknown): Promise<{ message_id?: string; id?: string }> {
+  const yanit = await fetch(`${IG_API}${yol}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(govde),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!yanit.ok) {
+    const detay = await yanit.text().catch(() => "");
+    throw new Error(`Instagram gönderim hatası (${yanit.status}): ${detay.slice(0, 300)}`);
+  }
+  return ((await yanit.json().catch(() => null)) ?? {}) as { message_id?: string; id?: string };
+}
+
+export type ManyChatMesaji = { type: "text"; text: string } | { type: "image"; url: string };
+
+/** ManyChat Dynamic Block (v2) yanıtı. */
+export function manychatBlogu(mesajlar: ManyChatMesaji[]) {
+  return { version: "v2", content: { type: "instagram", messages: mesajlar } };
+}
+
+async function manychatGonder(apiKey: string, aboneId: string, mesajlar: ManyChatMesaji[]) {
+  const yanit = await fetch(MANYCHAT_API, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      subscriber_id: /^\d+$/.test(aboneId) ? Number(aboneId) : aboneId,
+      data: manychatBlogu(mesajlar),
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const veri = (await yanit.json().catch(() => null)) as { status?: string; message?: string } | null;
+  if (!yanit.ok || veri?.status === "error") {
+    throw new Error(`ManyChat gönderim hatası (${yanit.status}): ${veri?.message ?? "bilinmiyor"}`);
+  }
+}
+
+/** Kişinin kanalına göre metin mesajı gönderir; Instagram'da mesaj kimliğini döndürür. */
+export async function metinGonder(
+  ayar: DmAyarlar,
+  kanal: DmKanal,
+  aliciId: string,
+  metin: string
+): Promise<string | undefined> {
+  const anahtar = etkinAnahtarlar(ayar);
+  if (kanal === "manychat") {
+    if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
+    await manychatGonder(anahtar.manychat, aliciId, [{ type: "text", text: metin }]);
+    return undefined;
+  }
+  if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
+  const veri = await igPost(anahtar.instagram, "/me/messages", {
+    recipient: { id: aliciId },
+    message: { text: metin },
+  });
+  return veri.message_id;
+}
+
+/** Herkese açık URL'deki görseli DM olarak gönderir. */
+export async function gorselGonder(
+  ayar: DmAyarlar,
+  kanal: DmKanal,
+  aliciId: string,
+  url: string
+): Promise<string | undefined> {
+  const anahtar = etkinAnahtarlar(ayar);
+  if (kanal === "manychat") {
+    if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
+    await manychatGonder(anahtar.manychat, aliciId, [{ type: "image", url }]);
+    return undefined;
+  }
+  if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
+  const veri = await igPost(anahtar.instagram, "/me/messages", {
+    recipient: { id: aliciId },
+    message: { attachment: { type: "image", payload: { url } } },
+  });
+  return veri.message_id;
+}
+
+/** Instagram yorumuna herkese açık cevap yazar. */
+export async function yorumaCevapVer(ayar: DmAyarlar, yorumId: string, metin: string): Promise<string | undefined> {
+  const { instagram } = etkinAnahtarlar(ayar);
+  if (!instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
+  const veri = await igPost(instagram, `/${encodeURIComponent(yorumId)}/replies`, { message: metin });
+  return veri.id;
+}
