@@ -45,6 +45,8 @@ export type DmAyarlar = {
   hikaye_isaret_modu: boolean;
   /** Elden yardım isteyene, şehrindeki yardım başvurularını (ad/telefon) paylaş. */
   yardim_eslestirme_aktif: boolean;
+  /** Gelen görsel banka dekontuysa asistan teşekkür etsin (değilse yöneticiye bırakılır). */
+  dekont_tesekkur: boolean;
   sistem_talimati: string;
   openrouter_api_key: string;
   instagram_access_token: string;
@@ -82,7 +84,8 @@ export type DmKampanya = {
 };
 
 export type KisiKategori = "bagisci" | "yardim_isteyen" | "genel";
-export type DmKanal = "instagram" | "manychat";
+/** "instagram": doğrudan Meta API · "manychat": ManyChat Instagram abonesi · "manychat_fb": ManyChat Facebook Messenger abonesi. */
+export type DmKanal = "instagram" | "manychat" | "manychat_fb";
 
 export type DmKisi = {
   /** Instagram sender_id veya ManyChat subscriber_id. */
@@ -248,6 +251,7 @@ export const VARSAYILAN_AYARLAR: DmAyarlar = {
   gecikme_saniye: 8,
   hikaye_isaret_modu: true,
   yardim_eslestirme_aktif: true,
+  dekont_tesekkur: true,
   sistem_talimati: VARSAYILAN_TALIMAT,
   openrouter_api_key: "",
   instagram_access_token: "",
@@ -431,6 +435,7 @@ function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
     gecikme_saniye: Number.isFinite(gecikme) ? Math.min(Math.max(Math.round(gecikme), 0), 60) : 8,
     hikaye_isaret_modu: a.hikaye_isaret_modu !== false,
     yardim_eslestirme_aktif: a.yardim_eslestirme_aktif !== false,
+    dekont_tesekkur: a.dekont_tesekkur !== false,
     sistem_talimati: String(a.sistem_talimati ?? ""),
     openrouter_api_key: String(a.openrouter_api_key ?? ""),
     instagram_access_token: String(a.instagram_access_token ?? ""),
@@ -719,7 +724,7 @@ function kisiNormallestir(k: Partial<DmKisi>): DmKisi | null {
   const simdi = new Date().toISOString();
   return {
     id,
-    kanal: k.kanal === "manychat" ? "manychat" : "instagram",
+    kanal: k.kanal === "manychat" || k.kanal === "manychat_fb" ? k.kanal : "instagram",
     username: temizMetin(k.username, 60).replace(/^@+/, ""),
     ad_soyad: temizMetin(k.ad_soyad, 120),
     kategori: k.kategori === "bagisci" || k.kategori === "yardim_isteyen" ? k.kategori : "genel",

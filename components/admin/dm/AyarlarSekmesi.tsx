@@ -230,6 +230,12 @@ export default function AyarlarSekmesi({
               degistir={(v) => void ayarKaydet({ hikaye_isaret_modu: v }, v ? "İşaret algılama açıldı." : "İşaret algılama kapatıldı.")}
             />
             <SalterSatiri
+              baslik="Dekont gönderene teşekkür et"
+              aciklama="Takipçi hiçbir şey yazmadan fotoğraf veya PDF gönderirse asistan belgeye bakar: banka dekontu veya ödeme makbuzuysa teşekkür eder ve kişiyi bağışçı olarak işaretler. Dekont değilse ya da emin değilse cevap vermez, mesajı size bırakır. Tutarı ve ödemenin gerçekten ulaştığını doğrulamaz."
+              acik={ayar.dekont_tesekkur}
+              degistir={(v) => void ayarKaydet({ dekont_tesekkur: v }, v ? "Dekont teşekkürü açıldı." : "Dekont teşekkürü kapatıldı.")}
+            />
+            <SalterSatiri
               baslik="Elden yardım için şehirdeki aileyi öner"
               aciklama="Eşya vermek veya elden yardım etmek isteyen kişiye, sitedeki yardım başvurularından kendi şehrindeki en fazla 2 ailenin adı, ilçesi, ihtiyacı ve telefonu verilir (kişi başına toplam 4 aile; yorumlarda asla)."
               acik={ayar.yardim_eslestirme_aktif}
@@ -320,6 +326,7 @@ export default function AyarlarSekmesi({
             </div>
             <ul className="list-disc space-y-1 pl-4 text-[11px] text-gray-500">
               <li>Hikaye yanıtı akışında URL&apos;nin sonuna <code>&amp;type=story_reply</code>, yorum akışında <code>&amp;type=comment</code> ekleyin.</li>
+              <li>Facebook Messenger akışında URL&apos;nin sonuna <code>&amp;kanal=facebook</code> ekleyin.</li>
               <li>Response mapping gerekmez; cevap ManyChat API ile doğrudan DM&apos;e gönderilir.</li>
             </ul>
           </section>

@@ -84,6 +84,8 @@ type Baglam = {
   kisi: DmKisi | null;
   tur: MesajTur;
   isaret: boolean;
+  /** Kişi (çoğu zaman hiçbir şey yazmadan) bağış dekontu gönderdi. */
+  dekont?: boolean;
   kampanyalar: DmKampanya[];
   /** Şehir bazlı yardım başvurusu bağlamı (yorumlarda asla verilmez). */
   yardimBaglami?: string;
@@ -258,7 +260,7 @@ export function gecmistenSohbet(mesajlar: DmMesaj[]): SohbetMesaji[] {
         : m.tur === "hikaye_paylasimi" ? "[Bizi hikayesinde paylaştı] "
         : m.tur === "yorum" ? "[Gönderiye yorum] "
         : m.tur === "tepki" ? "[Mesaja tepki] "
-        : m.tur === "ek" ? "[Görsel / ek gönderdi] "
+        : m.tur === "ek" && !m.mesaj.startsWith("[") ? "[Görsel / ek gönderdi] "
         : "";
       const icerik = `${onEk}${m.mesaj}`.trim();
       if (icerik) ham.push({ role: "user", content: icerik });
@@ -401,6 +403,92 @@ export async function openrouterCagir(
   return kesildi ? tamCumleyeKes(metin) || metin : metin;
 }
 
+/** Model dekont için uygun cevap üretemezse gönderilen sabit teşekkür. */
+const DEKONT_TESEKKURU = "Dekontunuz ulaştı, Allah hayrınızı kabul etsin, gönlünüze sağlık 🤍";
+
+/** Yalnızca Instagram / Facebook medya sunucularından görsel indirilir. */
+function instagramMedyasiMi(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && /(^|\.)(fbsbx\.com|cdninstagram\.com|fbcdn\.net)$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Dosyanın gerçek türü, ilk baytlarından (sunucunun bildirdiği türe güvenilmez). */
+export function dosyaTuru(veri: Buffer): "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "application/pdf" | null {
+  if (veri.length < 12) return null;
+  if (veri[0] === 0xff && veri[1] === 0xd8) return "image/jpeg";
+  if (veri.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return "image/png";
+  if (veri.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
+  if (veri.subarray(0, 4).toString("latin1") === "RIFF" && veri.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  // Bazı PDF'lerde başlıktan önce birkaç bayt bulunabilir.
+  if (veri.subarray(0, 1024).toString("latin1").includes("%PDF-")) return "application/pdf";
+  return null;
+}
+
+/** Dekont olarak incelenebilecek en büyük dosya (fotoğraf veya PDF). */
+const DEKONT_DOSYA_SINIRI = 8 * 1024 * 1024;
+
+/**
+ * Gelen dosya (fotoğraf veya PDF) bir banka dekontu / ödeme makbuzu mu? Dosya
+ * indirilip modele gösterilir. Emin olunamayan her durumda (indirilemedi,
+ * desteklenmeyen tür, model kararsız) `false` döner; o zaman mesaj yöneticiye bırakılır.
+ */
+export async function dekontMu(ayar: DmAyarlar, url: string): Promise<boolean> {
+  const { openrouter } = etkinAnahtarlar(ayar);
+  if (!openrouter || !instagramMedyasiMi(url)) return false;
+
+  const dosya = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!dosya.ok) return false;
+  const veri = Buffer.from(await dosya.arrayBuffer());
+  if (veri.length === 0 || veri.length > DEKONT_DOSYA_SINIRI) return false;
+  const tur = dosyaTuru(veri);
+  return tur ? dosyaDekontMu(ayar, tur, veri) : false;
+}
+
+/** İndirilmiş fotoğrafı veya PDF'i modele gösterip dekont olup olmadığını sorar. */
+export async function dosyaDekontMu(ayar: DmAyarlar, tur: string, veri: Buffer): Promise<boolean> {
+  const { openrouter } = etkinAnahtarlar(ayar);
+  if (!openrouter) return false;
+  const adres = `data:${tur};base64,${veri.toString("base64")}`;
+  const dosyaParcasi =
+    tur === "application/pdf"
+      ? { type: "file", file: { filename: "belge.pdf", file_data: adres } }
+      : { type: "image_url", image_url: { url: adres } };
+  const yanit = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${openrouter}`,
+      "Content-Type": "application/json",
+      "HTTP-Referer": "https://cocuklarusumesindestek.com",
+      "X-Title": "Cocuklar Usumesin DM",
+    },
+    body: JSON.stringify({
+      model: ayar.model || VARSAYILAN_MODEL,
+      temperature: 0,
+      max_tokens: 20,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Bir yardım derneğinin Instagram / Messenger hesabına gelen fotoğraf ve PDF belgelerini sınıflandırıyorsun. Belge; banka havale/EFT/FAST dekontu, para transferi onay ekranı, ödeme makbuzu veya bağış ödemesinin başarılı olduğunu gösteren bir ekran görüntüsüyse yalnızca DEKONT yaz. Başka her şey için (fotoğraf, eşya, çocuk, fatura, rapor, başka bir belge ya da ekran görüntüsü, emin değilsen) yalnızca DIGER yaz. Başka hiçbir şey yazma.",
+        },
+        { role: "user", content: [{ type: "text", text: "Bu belge nedir?" }, dosyaParcasi] },
+      ],
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const cevap = (await yanit.json().catch(() => null)) as { choices?: { message?: { content?: string } }[]; error?: { message?: string } } | null;
+  if (!yanit.ok) {
+    console.error(`Dekont sınıflandırma hatası (${yanit.status}):`, cevap?.error?.message ?? "bilinmiyor");
+    return false;
+  }
+  const metin = (cevap?.choices?.[0]?.message?.content ?? "").toLocaleUpperCase("tr");
+  return metin.includes("DEKONT") && !/DIGER|DİĞER/.test(metin);
+}
+
 export type AiKarari = {
   cevap: string;
   devret: boolean;
@@ -460,12 +548,26 @@ export async function cevapUret(
         "\n\n(Sistem notu: Bu bir hikaye/destek işareti — hikayedeki çocuğumuz için bağış/destek isteği olarak algıla; teşekkür et, link ve IBAN paylaş.)";
     }
   }
+  if (baglam.dekont && mesajlar.length) {
+    const son = mesajlar[mesajlar.length - 1];
+    if (son.role === "user") {
+      son.content +=
+        "\n\n(Sistem notu: Kişi az önce bağışının banka dekontunu gönderdi. Dekontun ulaştığını belirt, içten bir teşekkür ve dua et ('Allah hayrınızı kabul etsin' gibi). Tutar söyleme, soru sorma, link veya IBAN gönderme, insana devretme.)";
+    }
+  }
   const yanit = await modelCagir(ayar, sistem, mesajlar);
   const karar = ciktiyiAyristir(yanit.metin, kampanyalar);
   // İki denemede de sınıra takıldıysa yarım cümle / yarım liste maddesi gönderilmez.
   if (yanit.kesildi && !karar.devret) karar.cevap = tamCumleyeKes(karar.cevap);
   if (!karar.devret && !karar.cevap) throw new Error("Model boş cevap döndürdü.");
   if (baglam.isaret) karar.kategori = "bagisci";
+  if (baglam.dekont) {
+    karar.kategori = "bagisci";
+    if (karar.devret || !karar.cevap) {
+      karar.devret = false;
+      karar.cevap = DEKONT_TESEKKURU;
+    }
+  }
   return karar;
 }
 
@@ -516,6 +618,9 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
   }
 
   const ek = olay.tur === "ek";
+  // Görsel geldiyse ve asistan açıksa önce "dekont mu?" diye bakılır; diğer ekler doğrudan yöneticiye kalır.
+  const dekontDenenir = ek && ayar.aktif && ayar.dekont_tesekkur && Boolean(olay.gorsel_url);
+  const yoneticiyeKalir = ek && !dekontDenenir;
   const [gelen] = await mesajEkle(
     olay.kisi_id,
     {
@@ -525,22 +630,30 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
       mid: olay.mid,
       yorum_id: olay.yorum_id,
       gorsel_url: olay.gorsel_url ?? null,
-      ...(ek ? { durum: "insana_devredildi" as const } : {}),
+      ...(yoneticiyeKalir ? { durum: "insana_devredildi" as const } : {}),
     },
     (k) => ({
+      ...(k.kanal !== olay.kanal ? { kanal: olay.kanal } : {}),
       ...(olay.username ? { username: olay.username } : {}),
       ...(olay.ad_soyad && !k.ad_soyad ? { ad_soyad: olay.ad_soyad } : {}),
-      ...(ek ? { insan_bekliyor: true } : {}),
+      ...(yoneticiyeKalir ? { insan_bekliyor: true } : {}),
     }),
     { kanal: olay.kanal, username: olay.username, ad_soyad: olay.ad_soyad }
   );
 
-  if (ek) return { durum: "insana_devredildi", not: "Görsel / ek içeriyor" };
+  /** Eki (dekont olmayan görsel vb.) mesaj kutusunda işaretleyip yöneticiye bırakır. */
+  const ekiYoneticiyeBirak = async (not: string): Promise<IslemSonucu> => {
+    await mesajGuncelle(olay.kisi_id, gelen.id, { durum: "insana_devredildi" });
+    await kisiGuncelle(olay.kisi_id, { insan_bekliyor: true });
+    return { durum: "insana_devredildi", not };
+  };
+
+  if (yoneticiyeKalir) return { durum: "insana_devredildi", not: "Görsel / ek içeriyor" };
   if (olay.tur === "tepki") return { durum: "atlandi", not: "Mesaja tepki" };
   if (!(yorum ? ayar.yorum_cevapla_aktif : ayar.aktif)) return { durum: "kapali" };
 
   let kisi = await kisiGetir(olay.kisi_id);
-  if (kisi?.bot_durduruldu) return { durum: "durduruldu" };
+  if (kisi?.bot_durduruldu) return ek ? ekiYoneticiyeBirak("Bot bu kişi için durdurulmuş") : { durum: "durduruldu" };
 
   if (gonder && ayar.gecikme_saniye > 0) {
     await bekle(ayar.gecikme_saniye * 1000);
@@ -550,23 +663,33 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
     if (!yorum && sonGelen && sonGelen.id !== gelen.id) return { durum: "atlandi", not: "Yeni mesaj geldi" };
     // Yönetici araya girdiyse veya sistem durdurulduysa cevap verilmez.
     kisi = await kisiGetir(olay.kisi_id);
-    if (kisi?.bot_durduruldu) return { durum: "durduruldu" };
+    if (kisi?.bot_durduruldu) return ek ? ekiYoneticiyeBirak("Bot bu kişi için durdurulmuş") : { durum: "durduruldu" };
     if (guncel.some((m) => m.yon === "admin_giden" && m.tarih > gelen.tarih)) return { durum: "durduruldu" };
     const tazeAyar = await ayarlariOku();
-    if (!(yorum ? tazeAyar.yorum_cevapla_aktif : tazeAyar.aktif)) return { durum: "kapali" };
+    if (!(yorum ? tazeAyar.yorum_cevapla_aktif : tazeAyar.aktif)) return ek ? ekiYoneticiyeBirak("Asistan kapalı") : { durum: "kapali" };
+  }
+
+  // Görsel: dekont değilse (ya da emin olunamadıysa) cevap verilmez, yöneticiye kalır.
+  if (ek) {
+    const dekont = await dekontMu(ayar, olay.gorsel_url ?? "").catch((err) => {
+      console.error("Görsel sınıflandırılamadı:", err);
+      return false;
+    });
+    if (!dekont) return ekiYoneticiyeBirak("Görsel / ek içeriyor");
+    await mesajGuncelle(olay.kisi_id, gelen.id, { mesaj: "[Bağış dekontu gönderdi]", not: "Dekont olarak algılandı" });
   }
 
   try {
     const kampanyalar = await kampanyalariOku();
     // Kalp / işaret yalnızca aktif bir bağış çağrısı varken destek isteği sayılır.
-    const isaret = ayar.hikaye_isaret_modu && bagisGonderisiVar(kampanyalar) && isaretMi(olay.metin);
+    const isaret = !ek && ayar.hikaye_isaret_modu && bagisGonderisiVar(kampanyalar) && isaretMi(olay.metin);
     const mesajlar = await mesajlariOku(olay.kisi_id);
     // Yorumlar herkese açık tek cevaplık; DM geçmişiyle karıştırılmaz.
     const sohbet = yorum
       ? [{ role: "user" as const, content: `[Gönderiye yorum] ${olay.metin}` }]
       : gecmistenSohbet(mesajlar);
     const yardim: YardimBaglami =
-      ayar.yardim_eslestirme_aktif && !yorum
+      ayar.yardim_eslestirme_aktif && !yorum && !ek
         ? await yardimBaglamiHazirla(
             mesajlar.filter((m) => m.yon === "gelen" && m.mesaj).slice(-BAGLAM_MESAJ_SAYISI).map((m) => m.mesaj),
             kisi?.paylasilan_talepler ?? []
@@ -575,7 +698,7 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
             return { metin: "", aileler: [] };
           })
         : { metin: "", aileler: [] };
-    const karar = await cevapUret(ayar, sohbet, { kisi, tur: olay.tur, isaret, kampanyalar, yardimBaglami: yardim.metin });
+    const karar = await cevapUret(ayar, sohbet, { kisi, tur: olay.tur, isaret, dekont: ek, kampanyalar, yardimBaglami: yardim.metin });
     const yeniPaylasilan = karar.devret ? [] : paylasilanAileler(karar.cevap, yardim.aileler);
 
     const kampanyaId =
@@ -620,7 +743,7 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
         mid,
         durum: "gonderildi",
         kampanya_id: kampanyaId,
-        not: `Model: ${ayar.model}${isaret ? " · İşaret algılandı" : ""}`,
+        not: `Model: ${ayar.model}${isaret ? " · İşaret algılandı" : ""}${ek ? " · Dekont algılandı" : ""}`,
       },
       kisiYamasi
     );

@@ -89,7 +89,7 @@ export async function POST(req: Request) {
     }
 
     const yeni: Partial<DmAyarlar> = {};
-    for (const alan of ["aktif", "yorum_cevapla_aktif", "hikaye_isaret_modu", "yardim_eslestirme_aktif"] as const) {
+    for (const alan of ["aktif", "yorum_cevapla_aktif", "hikaye_isaret_modu", "yardim_eslestirme_aktif", "dekont_tesekkur"] as const) {
       if (typeof govde[alan] === "boolean") yeni[alan] = govde[alan] as boolean;
     }
     if (typeof govde.model === "string" && /^[\w.\-/:]{1,120}$/.test(govde.model.trim())) {

@@ -7,6 +7,7 @@ export type Ayarlar = {
   gecikme_saniye: number;
   hikaye_isaret_modu: boolean;
   yardim_eslestirme_aktif: boolean;
+  dekont_tesekkur: boolean;
   sistem_talimati: string;
   openrouter_api_key: string;
   instagram_access_token: string;
@@ -40,7 +41,7 @@ export type Kategori = "bagisci" | "yardim_isteyen" | "genel";
 
 export type Kisi = {
   id: string;
-  kanal: "instagram" | "manychat";
+  kanal: "instagram" | "manychat" | "manychat_fb";
   username: string;
   ad_soyad: string;
   kategori: Kategori;
@@ -89,6 +90,12 @@ export const TUR_ETIKETI: Partial<Record<Mesaj["tur"], string>> = {
   tepki: "Tepki",
   ek: "📎 Ek / dekont",
   kampanya_tesekkur: "Fotoğraflı teşekkür",
+};
+
+export const KANAL_ADI: Record<Kisi["kanal"], string> = {
+  instagram: "Instagram",
+  manychat: "Instagram · ManyChat",
+  manychat_fb: "Messenger · ManyChat",
 };
 
 export function kisiAdi(k: Pick<Kisi, "username" | "ad_soyad" | "id">): string {

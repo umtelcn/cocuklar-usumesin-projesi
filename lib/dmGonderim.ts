@@ -79,9 +79,12 @@ export function mesajiBol(metin: string, sinir = MESAJ_SINIRI): string[] {
 
 export type ManyChatMesaji = { type: "text"; text: string } | { type: "image"; url: string };
 
-/** ManyChat Dynamic Block (v2) yanıtı. */
-export function manychatBlogu(mesajlar: ManyChatMesaji[]) {
-  return { version: "v2", content: { type: "instagram", messages: mesajlar } };
+/**
+ * ManyChat Dynamic Block (v2). Instagram abonelerinde `content.type: "instagram"`
+ * gerekir; Facebook Messenger abonelerinde `type` alanı gönderilmez.
+ */
+export function manychatBlogu(mesajlar: ManyChatMesaji[], facebook = false) {
+  return { version: "v2", content: facebook ? { messages: mesajlar } : { type: "instagram", messages: mesajlar } };
 }
 
 /**
@@ -93,14 +96,11 @@ function aboneKimligi(aboneId: string): number | string {
   return /^\d+$/.test(aboneId) && Number.isSafeInteger(sayi) ? sayi : aboneId;
 }
 
-async function manychatGonder(apiKey: string, aboneId: string, mesajlar: ManyChatMesaji[]) {
+async function manychatIstegi(apiKey: string, aboneId: string, mesajlar: ManyChatMesaji[], facebook: boolean) {
   const yanit = await fetch(MANYCHAT_API, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({
-      subscriber_id: aboneKimligi(aboneId),
-      data: manychatBlogu(mesajlar),
-    }),
+    body: JSON.stringify({ subscriber_id: aboneKimligi(aboneId), data: manychatBlogu(mesajlar, facebook) }),
     signal: AbortSignal.timeout(20_000),
   });
   const ham = await yanit.text().catch(() => "");
@@ -110,12 +110,30 @@ async function manychatGonder(apiKey: string, aboneId: string, mesajlar: ManyCha
   } catch {
     // JSON olmayan yanıt: ham metin hata mesajına yazılır.
   }
-  if (!yanit.ok || veri?.status === "error") {
-    // Tam yanıt (message + details) panelde görünsün diye olduğu gibi yazılır.
-    const detay = veri ? JSON.stringify(veri) : ham || "boş yanıt";
-    throw new Error(`ManyChat gönderim hatası (${yanit.status}): ${detay.slice(0, 1500)}`);
-  }
+  const tamam = yanit.ok && veri?.status !== "error";
+  // Tam yanıt (message + details) panelde görünsün diye olduğu gibi tutulur.
+  return { tamam, durum: yanit.status, detay: (veri ? JSON.stringify(veri) : ham || "boş yanıt").slice(0, 1500) };
 }
+
+/**
+ * ManyChat üzerinden gönderir. Önce kişinin kanalına uygun biçim denenir
+ * (Instagram: `type: "instagram"`, Messenger: `type` yok). ManyChat biçimi
+ * reddederse (400) diğer biçimle bir kez daha denenir; böylece kanal yanlış
+ * kaydedilmiş olsa bile mesaj ulaşır.
+ */
+async function manychatGonder(apiKey: string, aboneId: string, mesajlar: ManyChatMesaji[], facebook = false) {
+  if (mesajlar.length === 0) return;
+  const ilk = await manychatIstegi(apiKey, aboneId, mesajlar, facebook);
+  if (ilk.tamam) return;
+  if (ilk.durum === 400) {
+    const ikinci = await manychatIstegi(apiKey, aboneId, mesajlar, !facebook);
+    if (ikinci.tamam) return;
+  }
+  throw new Error(`ManyChat gönderim hatası (${ilk.durum}): ${ilk.detay}`);
+}
+
+/** Kişi ManyChat üzerinden mi geliyor (Instagram ya da Messenger abonesi)? */
+const manychatMi = (kanal: DmKanal) => kanal === "manychat" || kanal === "manychat_fb";
 
 /** Kişinin kanalına göre metin mesajı gönderir; Instagram'da mesaj kimliğini döndürür. */
 export async function metinGonder(
@@ -126,9 +144,14 @@ export async function metinGonder(
   secenek: GonderimSecenegi = {}
 ): Promise<string | undefined> {
   const anahtar = etkinAnahtarlar(ayar);
-  if (kanal === "manychat") {
+  if (manychatMi(kanal)) {
     if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
-    await manychatGonder(anahtar.manychat, aliciId, mesajiBol(metin).map((text) => ({ type: "text" as const, text })));
+    await manychatGonder(
+      anahtar.manychat,
+      aliciId,
+      mesajiBol(metin).map((text) => ({ type: "text" as const, text })),
+      kanal === "manychat_fb"
+    );
     return undefined;
   }
   if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
@@ -150,9 +173,9 @@ export async function gorselGonder(
   secenek: GonderimSecenegi = {}
 ): Promise<string | undefined> {
   const anahtar = etkinAnahtarlar(ayar);
-  if (kanal === "manychat") {
+  if (manychatMi(kanal)) {
     if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
-    await manychatGonder(anahtar.manychat, aliciId, [{ type: "image", url }]);
+    await manychatGonder(anahtar.manychat, aliciId, [{ type: "image", url }], kanal === "manychat_fb");
     return undefined;
   }
   if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");

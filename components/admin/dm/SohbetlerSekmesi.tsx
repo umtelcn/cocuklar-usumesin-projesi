@@ -16,6 +16,7 @@ import { adminIstek, hataMesaji } from "@/lib/adminApi";
 import { BUTON, Dugme, METIN_ALANI_SINIFI, useBildirim } from "@/components/admin/ortak";
 import { OgretFormu } from "@/components/admin/dm/parcalar";
 import {
+  KANAL_ADI,
   KATEGORI_ROZETI,
   TUR_ETIKETI,
   kisiAdi,
@@ -97,7 +98,7 @@ function KisiDetayi({
           <p className="mt-2 text-base font-bold text-gray-900">{kisiAdi(kisi)}</p>
           {kisi.ad_soyad && kisi.username && <p className="text-xs text-gray-500">{kisi.ad_soyad}</p>}
           <p className="mt-1 text-[11px] text-gray-400">
-            {kisi.kanal === "manychat" ? "ManyChat" : "Instagram"} · İlk mesaj {tamFormat.format(new Date(kisi.created_at))}
+            {KANAL_ADI[kisi.kanal] ?? "Instagram"} · İlk mesaj {tamFormat.format(new Date(kisi.created_at))}
           </p>
         </div>
 
@@ -427,7 +428,7 @@ export default function SohbetlerSekmesi({
                   <span className="block truncate text-sm font-bold text-gray-900">{kisiAdi(secili)}</span>
                   <span className="block truncate text-[11px] text-gray-500">
                     {secili.kategori !== "genel" ? `${KATEGORI_ROZETI[secili.kategori].etiket} · ` : ""}
-                    {secili.kanal === "manychat" ? "ManyChat" : "Instagram"}
+                    {KANAL_ADI[secili.kanal] ?? "Instagram"}
                   </span>
                 </span>
               </button>

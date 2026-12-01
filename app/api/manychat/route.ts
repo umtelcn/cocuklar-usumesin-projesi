@@ -14,6 +14,8 @@ export const maxDuration = 180;
  *
  * - `secret` URL'den (`?secret=` / `?token=`), gövdeden (`secret` / `token`) veya
  *   `X-Dm-Token` başlığından okunur.
+ * - Kanal: Facebook Messenger akışlarında URL'ye `&kanal=facebook` ekleyin (eklenmezse abone
+ *   verisindeki Instagram alanlarının boş olmasından anlaşılır).
  * - Tür: gövdede veya URL'de `type` (`dm` | `story_reply` | `story_mention` | `comment`).
  * - ManyChat API anahtarı kayıtlıysa (önerilen, "Actions → External Request" için ŞART):
  *   cevap her zaman `/fb/sending/sendContent` ile Instagram DM'ine gönderilir ve
@@ -124,37 +126,33 @@ export async function POST(req: Request) {
 
   const tamAd = [alanBul(kaynaklar, "first_name"), alanBul(kaynaklar, "last_name")].filter(Boolean).join(" ");
   // ManyChat, takipçinin gönderdiği fotoğraf / ses / dekontu metin yerine dosya adresi olarak iletir.
-  // Bunlar asistana cevaplatılmaz; "ek" olarak kaydedilip yöneticiye bırakılır.
+  // Bunlar "ek" olarak işlenir: dekontsa asistan teşekkür eder, değilse yöneticiye bırakılır.
   const ekAdresi = EK_ADRESI.test(metin) ? metin : "";
-  if (ekAdresi) {
-    const sonuc = await gelenIsle(
-      {
-        kanal: "manychat",
-        kisi_id: kisi,
-        username: alanBul(kaynaklar, "ig_username", "username", "instagram_username").replace(/^@+/, "") || undefined,
-        ad_soyad: alanBul(kaynaklar, "name", "full_name") || tamAd || undefined,
-        metin: "[Görsel / ek gönderildi]",
-        tur: "ek",
-        gorsel_url: ekAdresi,
-      },
-      { gonder: false }
-    );
-    return NextResponse.json({ status: "success", durum: sonuc.durum, cevap: "" });
-  }
+  // Kanal: `?kanal=facebook` / `?kanal=instagram` ile açıkça belirtilebilir. Belirtilmediyse
+  // "Full Subscriber Data" içindeki Instagram alanlarına bakılır: bu alanlar gövdede var ama
+  // boşsa abone bir Facebook Messenger abonesidir.
+  const kanalParam = (url.searchParams.get("kanal") || alanBul(kaynaklar, "kanal", "channel")).toLowerCase();
+  const igAlaniVar = kaynaklar.some((k) => "ig_username" in k || "ig_id" in k);
+  const facebook = /^(facebook|fb|messenger)$/.test(kanalParam)
+    ? true
+    : /^(instagram|ig)$/.test(kanalParam)
+      ? false
+      : igAlaniVar && !alanBul(kaynaklar, "ig_username", "ig_id");
   const olay: GelenOlay = {
-    kanal: "manychat",
+    kanal: facebook ? "manychat_fb" : "manychat",
     kisi_id: kisi,
     username: alanBul(kaynaklar, "ig_username", "username", "instagram_username").replace(/^@+/, "") || undefined,
     ad_soyad: alanBul(kaynaklar, "name", "full_name") || tamAd || undefined,
-    metin: metin || (tur === "hikaye_paylasimi" ? "[Bizi hikayesinde etiketledi]" : "❤️"),
-    tur,
+    metin: ekAdresi ? "[Görsel / ek gönderildi]" : metin || (tur === "hikaye_paylasimi" ? "[Bizi hikayesinde etiketledi]" : "❤️"),
+    tur: ekAdresi ? "ek" : tur,
+    gorsel_url: ekAdresi || undefined,
     yorum_id: alanBul(kaynaklar, "comment_id") || undefined,
   };
 
   const jsonYanit = url.searchParams.get("yanit") === "json";
   const yanitla = (durum: string, cevap: string) =>
     NextResponse.json(
-      jsonYanit ? { durum, cevap } : manychatBlogu(cevap ? [{ type: "text", text: cevap }] : [])
+      jsonYanit ? { durum, cevap } : manychatBlogu(cevap ? [{ type: "text", text: cevap }] : [], facebook)
     );
 
   // "Actions → External Request" HTTP yanıtındaki Dynamic Block'u kullanıcıya göstermez.
