@@ -11,11 +11,14 @@ import type { AyarKaydet, Ayarlar, Hafiza } from "@/components/admin/dm/tipler";
 const SITE = "https://www.cocuklarusumesindestek.com";
 const WEBHOOK_URL = `${SITE}/api/instagram-webhook`;
 
-const MANYCHAT_GOVDE = `{
+const MANYCHAT_GOVDE = `Body → "Add Full Subscriber Data" (tek tık, başka alan gerekmez)
+
+veya elle:
+{
   "subscriber_id": "{{user_id}}",
-  "username": "{{ig_username}}",
+  "ig_username": "{{ig_username}}",
   "name": "{{full_name}}",
-  "text": "{{last_input_text}}",
+  "last_input_text": "{{last_input_text}}",
   "type": "dm"
 }`;
 
@@ -116,7 +119,7 @@ export default function AyarlarSekmesi({
     }
   };
 
-  const manychatUrl = `${SITE}/api/manychat?token=${encodeURIComponent(ayar.manychat_gizli_anahtar)}`;
+  const manychatUrl = `${SITE}/api/manychat?secret=${encodeURIComponent(ayar.manychat_gizli_anahtar)}`;
   const terim = hafizaArama.trim().toLocaleLowerCase("tr");
   const gosterilenHafiza = terim
     ? hafiza.filter((h) => `${h.soru} ${h.dogru_cevap}`.toLocaleLowerCase("tr").includes(terim))
@@ -192,11 +195,12 @@ export default function AyarlarSekmesi({
           )}
           <div>
             <span className={ETIKET_SINIFI}>Body (JSON)</span>
-            <pre className="overflow-x-auto rounded-xl bg-gray-900 p-3 text-[11px] text-gray-100">{MANYCHAT_GOVDE}</pre>
+            <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl bg-gray-900 p-3 text-[11px] text-gray-100">{MANYCHAT_GOVDE}</pre>
             <p className="mt-1 text-[11px] text-gray-500">
-              &quot;type&quot;: hikaye yanıtı akışında <code>story_reply</code>, hikaye etiketlemede <code>story_mention</code>, yorum akışında{" "}
-              <code>comment</code> yazın. Response mapping gerekmez (Dynamic Block döner); Custom Field&apos;a yazmak için URL&apos;ye{" "}
-              <code>&amp;yanit=json</code> ekleyip <code>$.cevap</code> eşleyin.
+              Hikaye yanıtı akışında URL&apos;ye <code>&amp;type=story_reply</code>, hikaye etiketlemede <code>&amp;type=story_mention</code>, yorum
+              akışında <code>&amp;type=comment</code> ekleyin. Response mapping gerekmez (Dynamic Block döner); Custom Field&apos;a yazmak için{" "}
+              <code>&amp;yanit=json</code> ekleyip <code>$.cevap</code> eşleyin. Cevap 8 sn&apos;de yetişmezse ManyChat API anahtarıyla ayrıca
+              gönderilir; <code>&amp;mod=gecikmeli</code> ayarlardaki gecikmeyi uygular. <code>secret</code> olarak Instagram Verify Token da kabul edilir.
             </p>
           </div>
         </div>
