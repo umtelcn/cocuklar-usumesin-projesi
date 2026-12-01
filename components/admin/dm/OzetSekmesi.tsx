@@ -150,6 +150,12 @@ export default function OzetSekmesi({
             acik={ayar.hikaye_isaret_modu}
             degistir={(v) => void ayarKaydet({ hikaye_isaret_modu: v }, v ? "İşaret algılama açıldı." : "İşaret algılama kapatıldı.")}
           />
+          <SalterSatiri
+            baslik="Elden yardım için şehirdeki aileyi öner"
+            aciklama="Eşya veya elden yardım vermek isteyen kişiye, şehrindeki aktif yardım başvurularından en fazla 2 ailenin adı, ilçesi ve telefonu verilir (kişi başına toplam 4 aile, yorumlarda asla)."
+            acik={ayar.yardim_eslestirme_aktif}
+            degistir={(v) => void ayarKaydet({ yardim_eslestirme_aktif: v }, v ? "Şehir eşleştirme açıldı." : "Şehir eşleştirme kapatıldı.")}
+          />
         </div>
       </Kutu>
 

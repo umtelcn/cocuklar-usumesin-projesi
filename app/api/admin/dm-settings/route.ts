@@ -29,6 +29,21 @@ function istemciyeHazirla(ayar: DmAyarlar) {
 
 const yeniGizliAnahtar = () => randomBytes(18).toString("base64url");
 
+/**
+ * Panelden gelen anahtar değerini temizler. Maske (••••abcd) olduğu gibi
+ * geri geldiyse veya yeni anahtar maskenin arkasına yapıştırıldıysa maske
+ * atılır, kalan "•" karakterleri silinir. Boş sonuç = değişiklik yok (mevcut
+ * anahtar korunur; silmek için `anahtar_sil` işlemi kullanılır).
+ */
+function anahtarTemizle(deger: unknown, mevcut: string): string {
+  if (typeof deger !== "string") return "";
+  let temiz = deger.trim();
+  const maske = maskele(mevcut);
+  if (maske && temiz.startsWith(maske)) temiz = temiz.slice(maske.length);
+  temiz = temiz.replace(/•/g, "").replace(/\s+/g, "");
+  return temiz.slice(0, 2000);
+}
+
 export async function GET(req: Request) {
   const yetki = await yoneticiDogrula(req);
   if (yetki instanceof NextResponse) return yetki;
@@ -62,13 +77,19 @@ export async function POST(req: Request) {
       const hafiza = await hafizadanSil(govde.id);
       return NextResponse.json({ success: true, hafiza });
     }
+    if (govde.islem === "anahtar_sil") {
+      const alan = GIZLI_ALANLAR.find((a) => a === govde.alan);
+      if (!alan) return hata("Geçersiz anahtar.", 400);
+      const kayitli = await ayarlariKaydet({ [alan]: "" });
+      return NextResponse.json({ success: true, ayarlar: istemciyeHazirla(kayitli) });
+    }
     if (govde.islem === "manychat_anahtar_yenile") {
       const kayitli = await ayarlariKaydet({ manychat_gizli_anahtar: yeniGizliAnahtar() });
       return NextResponse.json({ success: true, ayarlar: istemciyeHazirla(kayitli) });
     }
 
     const yeni: Partial<DmAyarlar> = {};
-    for (const alan of ["aktif", "yorum_cevapla_aktif", "hikaye_isaret_modu"] as const) {
+    for (const alan of ["aktif", "yorum_cevapla_aktif", "hikaye_isaret_modu", "yardim_eslestirme_aktif"] as const) {
       if (typeof govde[alan] === "boolean") yeni[alan] = govde[alan] as boolean;
     }
     if (typeof govde.model === "string" && /^[\w.\-/:]{1,120}$/.test(govde.model.trim())) {
@@ -85,12 +106,10 @@ export async function POST(req: Request) {
     if (typeof govde.instagram_verify_token === "string") {
       yeni.instagram_verify_token = govde.instagram_verify_token.trim().slice(0, 200);
     }
+    const mevcut = await ayarlariOku();
     for (const alan of GIZLI_ALANLAR) {
-      const deger = govde[alan];
-      // Maskeli değer (••••) geri gelirse mevcut anahtar korunur.
-      if (typeof deger === "string" && !deger.startsWith("••••")) {
-        yeni[alan] = deger.trim().slice(0, 2000);
-      }
+      const temiz = anahtarTemizle(govde[alan], mevcut[alan]);
+      if (temiz) yeni[alan] = temiz;
     }
 
     const kayitli = await ayarlariKaydet(yeni);

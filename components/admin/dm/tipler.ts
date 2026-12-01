@@ -7,6 +7,7 @@ export type Ayarlar = {
   gecikme_saniye: number;
   aktif_hikaye_konusu: string;
   hikaye_isaret_modu: boolean;
+  yardim_eslestirme_aktif: boolean;
   aktif_kampanya_id: string;
   sistem_talimati: string;
   openrouter_api_key: string;
@@ -41,6 +42,7 @@ export type Kisi = {
   kategori: Kategori;
   ozet_hafiza: string;
   ilgili_kampanyalar: string[];
+  paylasilan_talepler?: string[];
   bot_durduruldu: boolean;
   insan_bekliyor: boolean;
   son_mesaj_tarihi: string;

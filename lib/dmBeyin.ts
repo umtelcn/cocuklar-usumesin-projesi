@@ -25,6 +25,7 @@ import {
   type MesajTur,
 } from "@/lib/dmStorage";
 import { metinGonder, yorumaCevapVer } from "@/lib/dmGonderim";
+import { paylasilanAileler, yardimBaglamiHazirla, type YardimBaglami } from "@/lib/dmYardimEslestirme";
 
 /**
  * DM & Yorum Asistanının merkezi beyni: Meta Webhook, ManyChat ve panel
@@ -75,6 +76,8 @@ type Baglam = {
   tur: MesajTur;
   isaret: boolean;
   kampanyalar: DmKampanya[];
+  /** Şehir bazlı yardım başvurusu bağlamı (yorumlarda asla verilmez). */
+  yardimBaglami?: string;
 };
 
 function tlBicim(sayi: number) {
@@ -119,6 +122,8 @@ async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
         site.gonderiler.map((g) => `- ${g.post_url}${g.likes ? ` (${g.likes} beğeni)` : ""}`).join("\n")
     );
   }
+
+  if (b.yardimBaglami && b.tur !== "yorum") parcalar.push(b.yardimBaglami);
 
   if (b.kisi) {
     const k = b.kisi;
@@ -224,7 +229,8 @@ export async function openrouterCagir(
   ayar: DmAyarlar,
   sistem: string,
   mesajlar: SohbetMesaji[],
-  maxTokens = 1500
+  // Düşük OpenRouter bakiyesinde 402 almamak için; 1-3 cümle + gizli etiketlere yeter.
+  maxTokens = 500
 ): Promise<string> {
   const { openrouter } = etkinAnahtarlar(ayar);
   if (!openrouter) throw new Error("OpenRouter API anahtarı tanımlı değil.");
@@ -411,7 +417,18 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
       ? [{ role: "user" as const, content: `[Gönderiye yorum] ${olay.metin}` }]
       : gecmistenSohbet(mesajlar);
     const kampanyalar = await kampanyalariOku();
-    const karar = await cevapUret(ayar, sohbet, { kisi, tur: olay.tur, isaret, kampanyalar });
+    const yardim: YardimBaglami =
+      ayar.yardim_eslestirme_aktif && !yorum
+        ? await yardimBaglamiHazirla(
+            mesajlar.filter((m) => m.yon === "gelen" && m.mesaj).slice(-BAGLAM_MESAJ_SAYISI).map((m) => m.mesaj),
+            kisi?.paylasilan_talepler ?? []
+          ).catch((err) => {
+            console.error("Yardım başvurusu bağlamı hazırlanamadı:", err);
+            return { metin: "", aileler: [] };
+          })
+        : { metin: "", aileler: [] };
+    const karar = await cevapUret(ayar, sohbet, { kisi, tur: olay.tur, isaret, kampanyalar, yardimBaglami: yardim.metin });
+    const yeniPaylasilan = karar.devret ? [] : paylasilanAileler(karar.cevap, yardim.aileler);
 
     const kampanyaId =
       karar.kategori === "bagisci"
@@ -426,6 +443,9 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
       ...(karar.ozet ? { ozet_hafiza: karar.ozet } : {}),
       ...(kampanyaId && !k.ilgili_kampanyalar.includes(kampanyaId)
         ? { ilgili_kampanyalar: [...k.ilgili_kampanyalar, kampanyaId] }
+        : {}),
+      ...(yeniPaylasilan.some((id) => !k.paylasilan_talepler.includes(id))
+        ? { paylasilan_talepler: [...new Set([...k.paylasilan_talepler, ...yeniPaylasilan])] }
         : {}),
       insan_bekliyor: karar.devret,
     });
@@ -533,7 +553,7 @@ export async function tesekkurMesajiUret(
     kampanya.tesekkur_mesaji_sablonu ||
     `Allah razı olsun güzel kalbinizden 🤍 Desteğinizle "${kampanya.baslik}" için yardımımız ulaştı 🌸`;
   const sistem = [
-    "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' Instagram hesabının yöneticisisin. Asla yapay zeka olduğunu söyleme; samimi, sıcak, doğal Türkçe yaz.",
+    "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' Instagram hesabının yöneticisisin. Asla yapay zeka olduğunu söyleme; samimi, sıcak, doğal Türkçe yaz. Her zaman saygılı 'siz' dili kullan; 'canım, kardeşim, ablacım' gibi laubali hitaplar KULLANMA.",
     `GÖREV: "${kampanya.baslik}" kampanyamız tamamlandı. Çocuk bilgisi: ${kampanya.cocuk_bilgisi}`,
     "Bu kişi bu çocuğa destek oldu. Ona kişisel, içten bir teşekkür mesajı yaz (2-3 cümle). Teslimat fotoğrafları bu mesajla birlikte ayrıca gönderiliyor, buna kısaca değin.",
     `Şu şablonu temel al ama kişiye özel hale getir: ${sablon}`,
@@ -546,7 +566,7 @@ export async function tesekkurMesajiUret(
   const sohbet = gecmistenSohbet(mesajlar.slice(-10));
   sohbet.push({ role: "user", content: "[Teşekkür mesajını şimdi yaz]" });
   try {
-    const ham = await openrouterCagir(ayar, sistem, sohbetDuzenle(sohbet), 600);
+    const ham = await openrouterCagir(ayar, sistem, sohbetDuzenle(sohbet), 500);
     const temiz = ham.replace(/\[\[[^\]]*\]\]/g, "").replace(/^["']|["']$/g, "").trim();
     return temiz && !temiz.includes(INSANA_DEVRET) ? temiz : sablon;
   } catch (err) {

@@ -22,6 +22,9 @@ veya elle JSON:
   "type": "dm"
 }`;
 
+const BOS_ANAHTARLAR = { openrouter_api_key: "", instagram_access_token: "", manychat_api_key: "" };
+type AnahtarAlani = keyof typeof BOS_ANAHTARLAR;
+
 type Bolum = "yapay_zeka" | "hafiza" | "baglantilar";
 const BOLUMLER: { id: Bolum; etiket: string }[] = [
   { id: "yapay_zeka", etiket: "Yapay zeka" },
@@ -73,7 +76,9 @@ export default function AyarlarSekmesi({
   hafizayaKaydet: (soru: string, cevap: string) => Promise<boolean>;
 }) {
   const bildir = useBildirim();
-  const [taslak, setTaslak] = useState(ayar);
+  // Gizli anahtar alanları boş başlar; kayıtlı anahtar yalnızca ipucu olarak gösterilir.
+  // Böylece maske (••••) yanlışlıkla anahtarla birlikte kaydedilmez.
+  const [taslak, setTaslak] = useState<Ayarlar>({ ...ayar, ...BOS_ANAHTARLAR });
   const [kaydediliyor, setKaydediliyor] = useState(false);
   const [yeniSoru, setYeniSoru] = useState("");
   const [yeniCevap, setYeniCevap] = useState("");
@@ -86,13 +91,43 @@ export default function AyarlarSekmesi({
   const kaydet = async (e: FormEvent) => {
     e.preventDefault();
     setKaydediliyor(true);
-    const { model, gecikme_saniye, sistem_talimati, openrouter_api_key, instagram_access_token, instagram_verify_token, manychat_api_key } = taslak;
-    await ayarKaydet(
-      { model, gecikme_saniye, sistem_talimati, openrouter_api_key, instagram_access_token, instagram_verify_token, manychat_api_key },
-      "Yapay zeka ve bağlantı ayarları kaydedildi."
+    const { model, gecikme_saniye, sistem_talimati, instagram_verify_token } = taslak;
+    const anahtarlar = Object.fromEntries(
+      (Object.keys(BOS_ANAHTARLAR) as AnahtarAlani[]).filter((a) => taslak[a].trim()).map((a) => [a, taslak[a].trim()])
     );
+    if (await ayarKaydet({ model, gecikme_saniye, sistem_talimati, instagram_verify_token, ...anahtarlar }, "Ayarlar kaydedildi.")) {
+      setTaslak((t) => ({ ...t, ...BOS_ANAHTARLAR }));
+    }
     setKaydediliyor(false);
   };
+
+  const anahtarSil = async (alan: AnahtarAlani) => {
+    if (!window.confirm("Bu anahtar silinsin mi?")) return;
+    try {
+      const veri = await adminIstek<{ ayarlar: Ayarlar }>("dm-settings", { method: "POST", body: { islem: "anahtar_sil", alan } });
+      setAyar(veri.ayarlar);
+      bildir("Anahtar silindi.", "basari");
+    } catch (err) {
+      bildir(hataMesaji(err), "hata");
+    }
+  };
+
+  /** Anahtar alanının ipucu metni: kayıtlıysa maskeli hali, yoksa ortam değişkeni / örnek. */
+  const ipucu = (alan: AnahtarAlani, env: boolean | undefined, ornek: string) =>
+    ayar[alan] ? `Kayıtlı (${ayar[alan]}) · değiştirmek için yenisini yapıştırın` : env ? "Ortam değişkeninden kullanılıyor" : ornek;
+
+  const anahtarAlani = (alan: AnahtarAlani, id: string, etiket: string, env: boolean | undefined, ornek: string) => (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label htmlFor={id} className={`${ETIKET_SINIFI} mb-0`}>{etiket}</label>
+        {ayar[alan] && (
+          <button type="button" onClick={() => void anahtarSil(alan)} className="text-[11px] font-medium text-red-500 hover:text-red-700">Kaldır</button>
+        )}
+      </div>
+      <input id={id} type="password" autoComplete="off" value={taslak[alan]} onChange={(e) => guncelle(alan, e.target.value)} placeholder={ipucu(alan, env, ornek)} className={ALAN_SINIFI} />
+      {ayar[alan] && <p className="mt-1 text-[11px] text-emerald-600">✓ Kayıtlı</p>}
+    </div>
+  );
 
   const gizliYenile = async () => {
     if (!window.confirm("ManyChat gizli anahtarı yenilensin mi? ManyChat'teki URL'yi de güncellemeniz gerekir.")) return;
@@ -190,22 +225,13 @@ export default function AyarlarSekmesi({
               <p className="text-xs text-gray-500">Gizli depolamada saklanır, burada maskeli görünür. Değiştirmek için yeni değeri yazıp kaydedin.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="dm-or" className={ETIKET_SINIFI}>OpenRouter API anahtarı</label>
-                <input id="dm-or" type="password" autoComplete="off" value={taslak.openrouter_api_key} onChange={(e) => guncelle("openrouter_api_key", e.target.value)} placeholder={ayar.env_openrouter ? "Ortam değişkeninden kullanılıyor" : "sk-or-..."} className={ALAN_SINIFI} />
-              </div>
-              <div>
-                <label htmlFor="dm-ig" className={ETIKET_SINIFI}>Instagram erişim anahtarı</label>
-                <input id="dm-ig" type="password" autoComplete="off" value={taslak.instagram_access_token} onChange={(e) => guncelle("instagram_access_token", e.target.value)} placeholder={ayar.env_instagram ? "Ortam değişkeninden kullanılıyor" : "IGAA..."} className={ALAN_SINIFI} />
-              </div>
+              {anahtarAlani("openrouter_api_key", "dm-or", "OpenRouter API anahtarı", ayar.env_openrouter, "sk-or-...")}
+              {anahtarAlani("instagram_access_token", "dm-ig", "Instagram erişim anahtarı", ayar.env_instagram, "IGAA...")}
               <div>
                 <label htmlFor="dm-vt" className={ETIKET_SINIFI}>Instagram doğrulama kodu (Verify Token)</label>
                 <input id="dm-vt" value={taslak.instagram_verify_token} onChange={(e) => guncelle("instagram_verify_token", e.target.value)} className={ALAN_SINIFI} />
               </div>
-              <div>
-                <label htmlFor="dm-mc" className={ETIKET_SINIFI}>ManyChat API anahtarı</label>
-                <input id="dm-mc" type="password" autoComplete="off" value={taslak.manychat_api_key} onChange={(e) => guncelle("manychat_api_key", e.target.value)} placeholder={ayar.env_manychat ? "Ortam değişkeninden kullanılıyor" : "ManyChat → Settings → API"} className={ALAN_SINIFI} />
-              </div>
+              {anahtarAlani("manychat_api_key", "dm-mc", "ManyChat API anahtarı", ayar.env_manychat, "ManyChat → Settings → API")}
             </div>
             {kaydetDugmesi}
           </form>

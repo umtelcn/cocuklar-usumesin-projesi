@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { govdeOku, hata, yoneticiDogrula } from "@/lib/server/adminYetki";
 import { ayarlariOku, kampanyalariOku } from "@/lib/dmStorage";
 import { cevapUret, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
+import { yardimBaglamiHazirla } from "@/lib/dmYardimEslestirme";
 
 export const maxDuration = 60;
 
@@ -28,7 +29,12 @@ export async function POST(req: Request) {
       ...(tur === "yorum" ? [] : sohbetiTemizle(govde?.history)),
       { role: "user" as const, content: `${onEk}${mesaj}` },
     ];
-    const karar = await cevapUret(ayar, sohbet, { kisi: null, tur, isaret, kampanyalar });
+    // Test sohbetinde de şehir eşleştirme çalışır (yalnızca yönetici görür, Instagram'a gitmez).
+    const yardim =
+      ayar.yardim_eslestirme_aktif && tur !== "yorum"
+        ? await yardimBaglamiHazirla(sohbet.filter((m) => m.role === "user").map((m) => m.content))
+        : { metin: "", aileler: [] };
+    const karar = await cevapUret(ayar, sohbet, { kisi: null, tur, isaret, kampanyalar, yardimBaglami: yardim.metin });
     return NextResponse.json({
       cevap: karar.cevap,
       insana_devret: karar.devret,

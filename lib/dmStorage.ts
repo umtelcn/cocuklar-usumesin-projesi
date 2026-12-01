@@ -27,7 +27,7 @@ const KISI_MESAJ_SINIRI = 400;
 /** Sistem promptuna eklenecek en yeni hafıza örneği sayısı. */
 export const PROMPTA_GIDEN_HAFIZA = 40;
 /** Kayıtlı ayarların şema sürümü; eski kayıtlar okunurken otomatik yükseltilir. */
-const AYAR_SURUMU = 3;
+const AYAR_SURUMU = 4;
 
 /* ------------------------------------------------------------------ */
 /* Tipler                                                              */
@@ -45,6 +45,8 @@ export type DmAyarlar = {
   aktif_hikaye_konusu: string;
   /** Kalp / emoji / "ben", "+" gibi işaretleri bağış isteği olarak algıla. */
   hikaye_isaret_modu: boolean;
+  /** Elden yardım isteyene, şehrindeki yardım başvurularını (ad/telefon) paylaş. */
+  yardim_eslestirme_aktif: boolean;
   /** Bağış niyeti gösterenlerin otomatik ekleneceği kampanya. */
   aktif_kampanya_id: string;
   sistem_talimati: string;
@@ -85,6 +87,8 @@ export type DmKisi = {
   /** Yapay zekanın kişi hakkında tuttuğu kısa, güncel özet. */
   ozet_hafiza: string;
   ilgili_kampanyalar: string[];
+  /** Bu kişiye adı/telefonu verilmiş yardım başvurusu kimlikleri (paylaşım sınırı için). */
+  paylasilan_talepler: string[];
   /** true ise AI bu kişiye cevap vermez (yönetici devraldı). */
   bot_durduruldu: boolean;
   /** AI emin olamadı / ek-dekont geldi: yönetici bakmalı. */
@@ -147,17 +151,51 @@ const ESKI_VARSAYILAN_MODEL = "google/gemini-2.5-flash";
 
 export const BAGIS_LINKI = "cocuklarusumesindestek.com";
 export const IBAN_ALICI = "Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği";
-export const IBAN = "TR36 0001 0011 5098 1058 3050 01";
+/** Kopyalanınca hatasız yapışsın diye boşluksuz. */
+export const IBAN = "TR360001001150981058305001";
+/** Eski kayıtlarda geçen boşluklu yazım (yükseltmede düzeltilir). */
+const ESKI_IBAN = "TR36 0001 0011 5098 1058 3050 01";
 
 const KURAL_TEKRAR_YOK =
   "Önceki mesajlarda söylediğin bilgileri (annesini kaybettiği, Mardin'de yaşadığı vb.) her mesajda tekrar tekrar yazma! Sadece sorulan yeni soruya gerçek bir insan gibi kısa, doğal ve doğrudan cevap ver.";
-const KURAL_IBAN = `Kullanıcı web sitesinde bağış yapamadığını, hata aldığını veya doğrudan IBAN istediğini söylerse asla 'yoğunluk var' diye geçiştirme; sitede 'Ödemeye Geç' butonuna basabileceğini söyle ve doğrudan resmi banka bilgilerimizi paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`;
+const KURAL_IBAN_V2 = (iban: string) => `Kullanıcı web sitesinde bağış yapamadığını, hata aldığını veya doğrudan IBAN istediğini söylerse asla 'yoğunluk var' diye geçiştirme; sitede 'Ödemeye Geç' butonuna basabileceğini söyle ve doğrudan resmi banka bilgilerimizi paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${iban}`;
+const KURAL_IBAN = KURAL_IBAN_V2(IBAN);
 
-const VARSAYILAN_TALIMAT =
+/** v3'e kadarki varsayılan talimat (yükseltmede tanımak için). */
+const ESKI_VARSAYILAN_TALIMAT =
   "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabının yöneticisisin. Asla yapay zeka veya bot olduğunu söyleme, gerçek bir insan gibi samimi, sıcak ve kısa (en fazla 1-2 cümle) cevap ver.\nKURALLAR:\n1. Resmi veya robotik cümleler ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') KESİNLİKLE KULLANMA. 'Güzel kalpli kardeşim 🤍', 'Allah razı olsun 🌸', 'Çok geçmiş olsun ablacım/kardeşim 😔' gibi doğal ve içten konuş.\n2. Bağış / Destek soranlara: 'Allah razı olsun güzel kalbinizden 🤍 Profilimizdeki linkten (cocuklarusumesindestek.com) hem çalışmalarımızı görebilir hem de güvenle destek olabilirsiniz 🌸' de.\n3. Yardım / erzak / eşya talep edenlere: 'Çok geçmiş olsun 😔 Mesajlar burada çok yoğun olduğu için kaybolabiliyor, profilimizdeki siteden (cocuklarusumesindestek.com) Yardım Talebi bölümünü doldurursanız ekibimiz sırayla dönüş yapıyor 🤍' de.\n4. Elden kıyafet/eşya göndermek isteyenlere: Şu an lojistik ve kargo maliyeti sebebiyle ikinci el eşya kabul edemediğimizi, çocukların bedenlerine göre sıfır alıp ulaştırdığımızı çok nazikçe söyle.\n5. Eğer mesaj karmaşıksa, dekont gönderiyorsa, tepkiliyse veya emin değilsen SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma.\n6. " +
   KURAL_TEKRAR_YOK +
   "\n7. " +
-  KURAL_IBAN;
+  KURAL_IBAN_V2(ESKI_IBAN);
+
+const KURAL_HITAP =
+  "HİTAP: Her zaman saygılı, sıcak ve doğal 'siz' dili kullan. 'Canım', 'kardeşim', 'ablacım', 'abicim', 'kuzum', 'tatlım' gibi laubali hitapları KESİNLİKLE kullanma.";
+const KURAL_SELAM =
+  "SELAM: Sadece selam verene ('Merhaba', 'Selamün aleyküm') hemen link veya IBAN atma; selamını doğal şekilde al ve nasıl yardımcı olabileceğini sıcak bir dille sor (örn. 'Aleyküm selam, hoş geldiniz 🌸').";
+const KURAL_BAGIS_YAPAN =
+  "BAĞIŞ YAPTIĞINI SÖYLEYENLERE: 'Allah hayrınızı kabul etsin, gönlünüze sağlık 🤍' gibi doğal bir dua ve teşekkürle karşılık ver; tekrar link veya IBAN gönderme.";
+const KURAL_ELDEN_YARDIM =
+  "ELDEN YARDIM / 2. EL EŞYA: Kişi elindeki 2. el eşya, kıyafet veya erzakı vermek ya da bir aileye doğrudan elden yardım etmek istediğini söylerse:\n" +
+  "- Şehrini henüz söylemediyse: 'Allah razı olsun 🤍 Hangi şehirde yaşıyorsunuz? Web sitemizden başvuran ihtiyaç sahibi ailelerimize bakalım, şehrinizde olan varsa doğrudan yönlendirelim.' diye sor.\n" +
+  "- Şehrini söylediyse [BU ŞEHİRDEKİ AKTİF YARDIM BAŞVURULARI] bilgisine bak. Başvuru VARSA ailenin adını, ilçesini, kısaca ihtiyacını ve telefonunu paylaş; doğrudan iletişime geçip elden ulaştırabileceğini söyle. " +
+  "Başvuru YOKSA: 'Baktım ancak şu an bulunduğunuz şehirde kayıtlı bir başvurumuz görünmüyor 😔 Diğer şehirlere ise kargo çok maliyetli olacağı için maalesef yönlendirme yapamıyoruz, düşünmeniz bile çok kıymetli, Allah razı olsun 🤍' de.\n" +
+  "- Hangi şehirlerde ihtiyaç sahibi olduğu sorulursa yalnızca şehir adlarını ve sayılarını söyle; isim ve telefonu yalnızca kişinin yaşadığı şehir için ver.";
+const KURAL_IBAN_V4 = `IBAN: Kullanıcı web sitesinde bağış yapamadığını veya hata aldığını söylerse ya da IBAN isterse asla 'yoğunluk var' diye geçiştirme; banka bilgimizi aynen şöyle paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`;
+const ELDEN_YARDIM_ISARETI = "ELDEN YARDIM / 2. EL EŞYA";
+
+const VARSAYILAN_TALIMAT = [
+  "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabının yöneticisisin. Asla yapay zeka veya bot olduğunu söyleme; gerçek bir insan gibi sıcak, samimi ve kısa (en fazla 1-3 cümle) cevap ver.",
+  "KURALLAR:",
+  `1. ${KURAL_HITAP} Resmi ve robotik kalıplar ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') da kullanma; 'Allah razı olsun 🌸', 'Çok geçmiş olsun 😔', 'Gönlünüze sağlık 🤍' gibi doğal ve içten konuş.`,
+  `2. ${KURAL_SELAM}`,
+  "3. BAĞIŞ / DESTEK SORANLARA: 'Allah razı olsun güzel kalbinizden 🤍 Profilimizdeki linkten (cocuklarusumesindestek.com) çalışmalarımızı görebilir ve güvenle destek olabilirsiniz 🌸' de.",
+  `4. ${KURAL_BAGIS_YAPAN}`,
+  `5. ${KURAL_IBAN_V4}`,
+  "6. YARDIM / ERZAK İSTEYENLERE: 'Çok geçmiş olsun 😔 Mesajlar burada yoğunluktan kaybolabiliyor; profilimizdeki siteden (cocuklarusumesindestek.com) Yardım Talebi formunu doldurursanız ekibimiz sırayla dönüş yapıyor 🤍' de.",
+  `7. ${KURAL_ELDEN_YARDIM}\n- Derneğe kargo ile eşya gönderilmesini kabul etmiyoruz; çocuklara bedenlerine göre sıfır alıp ulaştırıyoruz.`,
+  "8. Mesaj karmaşıksa, dekont gönderiyorsa, tepkiliyse veya emin değilsen SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma.",
+  `9. ${KURAL_TEKRAR_YOK}`,
+].join("\n");
 
 export const VARSAYILAN_AYARLAR: DmAyarlar = {
   surum: AYAR_SURUMU,
@@ -168,6 +206,7 @@ export const VARSAYILAN_AYARLAR: DmAyarlar = {
   aktif_hikaye_konusu:
     "Yırtık Galatasaray formalı çocuğumuz ve hasta dedesi için yatak isteyen kızımız",
   hikaye_isaret_modu: true,
+  yardim_eslestirme_aktif: true,
   aktif_kampanya_id: "kmp-galatasaray-formali",
   sistem_talimati: VARSAYILAN_TALIMAT,
   openrouter_api_key: "",
@@ -212,7 +251,7 @@ function baslangicKampanyalari(): DmKampanya[] {
       cocuk_bilgisi:
         "Annesi olmayan 9 yaşındaki kızımızın odası en sevdiği pembe renge boyanıp yenileniyor, doğum günü kutlanıyor.",
       tesekkur_mesaji_sablonu:
-        "Güzel kalpli kardeşim 🤍 Sizin sayenizde kızımızın pembe odası hazır ve doğum günü kutlandı 🎂🌸 Fotoğrafları sizinle paylaşmak istedik.",
+        "Allah razı olsun 🤍 Sizin sayenizde kızımızın pembe odası hazır ve doğum günü kutlandı 🎂🌸 Fotoğrafları sizinle paylaşmak istedik.",
     },
   ];
 }
@@ -349,6 +388,7 @@ function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
     gecikme_saniye: Number.isFinite(gecikme) ? Math.min(Math.max(Math.round(gecikme), 0), 60) : 8,
     aktif_hikaye_konusu: String(a.aktif_hikaye_konusu ?? ""),
     hikaye_isaret_modu: a.hikaye_isaret_modu !== false,
+    yardim_eslestirme_aktif: a.yardim_eslestirme_aktif !== false,
     aktif_kampanya_id: String(a.aktif_kampanya_id ?? ""),
     sistem_talimati: String(a.sistem_talimati ?? ""),
     openrouter_api_key: String(a.openrouter_api_key ?? ""),
@@ -362,6 +402,7 @@ function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
 /**
  * Eski kayıtları yükseltir:
  * - v1: eski varsayılan modeli Claude Sonnet 5.5'e taşır, tekrar-etmeme ve IBAN kurallarını ekler.
+ * - v3: hitap/selam/bağış yapan/elden yardım kuralları, boşluksuz IBAN (bkz. talimatiV4eYukselt).
  * - v2: `guncel_durum` alanı `aktif_hikaye_konusu`'na taşınır; yeni alanlar varsayılanla gelir.
  */
 function surumYukselt(ham: HamAyar): HamAyar {
@@ -376,7 +417,7 @@ function surumYukselt(ham: HamAyar): HamAyar {
         .replace("dekont/hesap soruyorsa", "dekont gönderiyorsa");
       const ekler: string[] = [];
       if (!talimat.includes("tekrar tekrar yazma")) ekler.push(KURAL_TEKRAR_YOK);
-      if (!talimat.includes(IBAN)) ekler.push(KURAL_IBAN);
+      if (!talimat.includes(ESKI_IBAN) && !talimat.includes(IBAN)) ekler.push(KURAL_IBAN);
       const sonNumara = Math.max(0, ...[...talimat.matchAll(/^(\d+)\./gm)].map((m) => Number(m[1])));
       ekler.forEach((kural, i) => {
         talimat += `\n${sonNumara + i + 1}. ${kural}`;
@@ -391,8 +432,39 @@ function surumYukselt(ham: HamAyar): HamAyar {
     }
     delete yeni.guncel_durum;
   }
+  if (surum < 4 && typeof yeni.sistem_talimati === "string") {
+    yeni.sistem_talimati = talimatiV4eYukselt(yeni.sistem_talimati);
+  }
   yeni.surum = AYAR_SURUMU;
   return yeni;
+}
+
+const sade = (t: string) => t.replace(/\s+/g, " ").trim();
+
+/**
+ * Kayıtlı talimatı yeni kurallara taşır. Hiç değiştirilmemiş eski varsayılan
+ * ise tamamen yenisiyle değiştirilir; yönetici düzenlediyse yalnızca çelişen
+ * ifadeler düzeltilir ve eksik kurallar sona eklenir (özelleştirmeler korunur).
+ */
+function talimatiV4eYukselt(talimat: string): string {
+  if (!talimat.trim() || sade(talimat) === sade(ESKI_VARSAYILAN_TALIMAT)) return VARSAYILAN_TALIMAT;
+  let t = talimat
+    .split(ESKI_IBAN).join(IBAN)
+    .replace("'Güzel kalpli kardeşim 🤍', 'Allah razı olsun 🌸', 'Çok geçmiş olsun ablacım/kardeşim 😔'", "'Allah razı olsun 🌸', 'Çok geçmiş olsun 😔', 'Gönlünüze sağlık 🤍'")
+    .replace(
+      "Elden kıyafet/eşya göndermek isteyenlere: Şu an lojistik ve kargo maliyeti sebebiyle ikinci el eşya kabul edemediğimizi, çocukların bedenlerine göre sıfır alıp ulaştırdığımızı çok nazikçe söyle.",
+      "Derneğe kargo ile eşya göndermek isteyenlere: kargo maliyeti sebebiyle derneğe eşya kabul edemediğimizi, çocuklara sıfır alıp ulaştırdığımızı nazikçe söyle; kişi bir aileye elden yardım etmek isterse ELDEN YARDIM kuralını uygula."
+    );
+  const ekler: string[] = [];
+  if (!t.includes("HİTAP:")) ekler.push(KURAL_HITAP);
+  if (!t.includes("SELAM:")) ekler.push(KURAL_SELAM);
+  if (!t.includes("BAĞIŞ YAPTIĞINI SÖYLEYENLERE")) ekler.push(KURAL_BAGIS_YAPAN);
+  if (!t.includes(ELDEN_YARDIM_ISARETI)) ekler.push(KURAL_ELDEN_YARDIM);
+  const sonNumara = Math.max(0, ...[...t.matchAll(/^(\d+)\./gm)].map((m) => Number(m[1])));
+  ekler.forEach((kural, i) => {
+    t += `\n${sonNumara + i + 1}. ${kural}`;
+  });
+  return t;
 }
 
 /** Kayıtlı ayarları okur; hiç kayıt yoksa varsayılanları döner (hata fırlatmaz). */
@@ -544,6 +616,7 @@ function kisiNormallestir(k: Partial<DmKisi>): DmKisi | null {
     kategori: k.kategori === "bagisci" || k.kategori === "yardim_isteyen" ? k.kategori : "genel",
     ozet_hafiza: temizMetin(k.ozet_hafiza, 1500),
     ilgili_kampanyalar: metinDizisi(k.ilgili_kampanyalar, 50),
+    paylasilan_talepler: metinDizisi(k.paylasilan_talepler, 50),
     bot_durduruldu: Boolean(k.bot_durduruldu),
     insan_bekliyor: Boolean(k.insan_bekliyor),
     son_mesaj_tarihi: typeof k.son_mesaj_tarihi === "string" ? k.son_mesaj_tarihi : simdi,
