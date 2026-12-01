@@ -27,6 +27,9 @@ const SENKRON_SURE_MS = 8000;
 
 type Govde = Record<string, unknown>;
 
+/** Mesajın tamamı tek bir Instagram/Facebook medya adresi mi? */
+const EK_ADRESI = /^https:\/\/[^\s]*(?:fbsbx\.com|cdninstagram\.com|fbcdn\.net|ig_messaging_cdn)[^\s]*$/i;
+
 function esit(a: string, b: string) {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -120,6 +123,24 @@ export async function POST(req: Request) {
   const tur = turBelirle(alanBul(kaynaklar, "type", "tur", "event") || url.searchParams.get("type") || "");
 
   const tamAd = [alanBul(kaynaklar, "first_name"), alanBul(kaynaklar, "last_name")].filter(Boolean).join(" ");
+  // ManyChat, takipçinin gönderdiği fotoğraf / ses / dekontu metin yerine dosya adresi olarak iletir.
+  // Bunlar asistana cevaplatılmaz; "ek" olarak kaydedilip yöneticiye bırakılır.
+  const ekAdresi = EK_ADRESI.test(metin) ? metin : "";
+  if (ekAdresi) {
+    const sonuc = await gelenIsle(
+      {
+        kanal: "manychat",
+        kisi_id: kisi,
+        username: alanBul(kaynaklar, "ig_username", "username", "instagram_username").replace(/^@+/, "") || undefined,
+        ad_soyad: alanBul(kaynaklar, "name", "full_name") || tamAd || undefined,
+        metin: "[Görsel / ek gönderildi]",
+        tur: "ek",
+        gorsel_url: ekAdresi,
+      },
+      { gonder: false }
+    );
+    return NextResponse.json({ status: "success", durum: sonuc.durum, cevap: "" });
+  }
   const olay: GelenOlay = {
     kanal: "manychat",
     kisi_id: kisi,

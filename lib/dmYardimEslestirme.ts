@@ -192,10 +192,11 @@ export async function yardimBaglamiHazirla(
           aileler
             .map(
               (b, i) =>
-                `${i + 1}. ${b.ad_soyad || "İsim belirtilmemiş"} · ${b.ilce || "ilçe belirtilmemiş"} · Tel: ${b.telefon || "yok"} · İhtiyaç: ${b.mesaj.slice(0, 220) || "belirtilmemiş"}`
+                `${i + 1}. ${b.ad_soyad || "İsim belirtilmemiş"} · ${b.ilce || "ilçe belirtilmemiş"} · Tel: ${b.telefon || "yok"} · İhtiyaç: ${b.mesaj.slice(0, 300) || "belirtilmemiş"}`
             )
             .join("\n") +
-          `\nYalnızca bu ${aileler.length} aileyi, kişi elden yardım etmek istediği için paylaş. Bunların dışında hiçbir isim/telefon uydurma veya verme.`
+          `\nPaylaşılabilecek aile sayısı: ${aileler.length}. Kişi elden yardım etmek istiyorsa bu ${aileler.length} ailenin ${aileler.length === 1 ? "bilgisini" : "HEPSİNİ, her birini ayrı paragrafta"} şu biçimde yaz: "Ad Soyad (İlçe): ihtiyacı tek kısa cümle. Tel: numara". ` +
+          `"${aileler.length} ailemiz var" dediysen ${aileler.length} aileyi de eksiksiz yaz; ihtiyaç açıklamasını uzatma. Bunların dışında hiçbir isim/telefon uydurma veya verme.`
       );
     }
   }

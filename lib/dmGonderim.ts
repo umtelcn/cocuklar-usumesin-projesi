@@ -53,6 +53,30 @@ async function igPost(
   return ((await yanit.json().catch(() => null)) ?? {}) as { message_id?: string; id?: string };
 }
 
+/** Instagram tek mesajda en fazla 1000 karakter kabul eder; güvenli pay bırakılır. */
+const MESAJ_SINIRI = 900;
+
+/**
+ * Uzun cevabı, Instagram sınırına sığacak parçalara böler. Önce paragraf,
+ * sonra satır, sonra cümle sınırından keser; cümle ortasından bölmez.
+ */
+export function mesajiBol(metin: string, sinir = MESAJ_SINIRI): string[] {
+  const temiz = metin.trim();
+  if (temiz.length <= sinir) return temiz ? [temiz] : [];
+  const parcalar: string[] = [];
+  let kalan = temiz;
+  while (kalan.length > sinir) {
+    const pencere = kalan.slice(0, sinir + 1);
+    const aday = [pencere.lastIndexOf("\n\n"), pencere.lastIndexOf("\n"), Math.max(pencere.lastIndexOf(". "), pencere.lastIndexOf("! "), pencere.lastIndexOf("? ")) + 1, pencere.lastIndexOf(" ")]
+      .find((i) => i > sinir * 0.4);
+    const kes = aday && aday > 0 ? aday : sinir;
+    parcalar.push(kalan.slice(0, kes).trim());
+    kalan = kalan.slice(kes).trim();
+  }
+  if (kalan) parcalar.push(kalan);
+  return parcalar.filter(Boolean);
+}
+
 export type ManyChatMesaji = { type: "text"; text: string } | { type: "image"; url: string };
 
 /** ManyChat Dynamic Block (v2) yanıtı. */
@@ -104,17 +128,17 @@ export async function metinGonder(
   const anahtar = etkinAnahtarlar(ayar);
   if (kanal === "manychat") {
     if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
-    await manychatGonder(anahtar.manychat, aliciId, [{ type: "text", text: metin }]);
+    await manychatGonder(anahtar.manychat, aliciId, mesajiBol(metin).map((text) => ({ type: "text" as const, text })));
     return undefined;
   }
   if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
-  const veri = await igPost(
-    anahtar.instagram,
-    "/me/messages",
-    { recipient: { id: aliciId }, message: { text: metin } },
-    secenek
-  );
-  return veri.message_id;
+  // Uzun cevaplar sırayla, ayrı mesajlar olarak gider.
+  let mid: string | undefined;
+  for (const parca of mesajiBol(metin)) {
+    const veri = await igPost(anahtar.instagram, "/me/messages", { recipient: { id: aliciId }, message: { text: parca } }, secenek);
+    mid = veri.message_id;
+  }
+  return mid;
 }
 
 /** Herkese açık URL'deki görseli DM olarak gönderir. */

@@ -18,6 +18,7 @@ import {
   PROMPTA_GIDEN_HAFIZA,
   VARSAYILAN_MODEL,
   type DmAyarlar,
+  type DmHafiza,
   type DmKampanya,
   type DmKanal,
   type DmKisi,
@@ -27,7 +28,7 @@ import {
   type MesajTur,
 } from "@/lib/dmStorage";
 import { metinGonder, yorumaCevapVer } from "@/lib/dmGonderim";
-import { paylasilanAileler, yardimBaglamiHazirla, type YardimBaglami } from "@/lib/dmYardimEslestirme";
+import { paylasilanAileler, sadelestir, yardimBaglamiHazirla, type YardimBaglami } from "@/lib/dmYardimEslestirme";
 
 /**
  * DM & Yorum Asistanının merkezi beyni: Meta Webhook, ManyChat ve panel
@@ -40,7 +41,9 @@ export type SohbetMesaji = { role: "user" | "assistant"; content: string };
 const BAGLAM_MESAJ_SAYISI = 15;
 
 const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const metinEsit = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+const duz = (t: string) => t.replace(/\s+/g, " ").trim();
+/** `parca`, `butun` ile aynı mı ya da (uzun cevap bölünerek gönderildiyse) onun bir parçası mı? */
+const metinIcerir = (butun: string, parca: string) => duz(parca).length >= 8 ? duz(butun).includes(duz(parca)) : duz(butun) === duz(parca);
 
 /* ------------------------------------------------------------------ */
 /* İşaret (kalp / emoji / "ben" / "+") algılama                        */
@@ -71,7 +74,11 @@ export function isaretMi(metin: string): boolean {
 /* Prompt                                                              */
 /* ------------------------------------------------------------------ */
 
-const ETIKET_DESENI = /\[\[\s*(KATEGORI|KAMPANYA|HAFIZA)\s*:\s*([\s\S]*?)\]\]/gi;
+/**
+ * Gizli etiketler. Çıktı yarıda kesilirse kapanış `]]` gelmeyebilir; bu yüzden
+ * etiket, `]]`, bir sonraki `[[` veya metnin sonunda biter (kapanmamış etiket de okunur).
+ */
+const ETIKET_DESENI = /\[\[\s*(KATEGOR[İI]|KAMPANYA|HAF[İI]ZA)\s*:\s*([\s\S]*?)(?:\]\]|(?=\[\[)|$)/gi;
 
 type Baglam = {
   kisi: DmKisi | null;
@@ -80,10 +87,51 @@ type Baglam = {
   kampanyalar: DmKampanya[];
   /** Şehir bazlı yardım başvurusu bağlamı (yorumlarda asla verilmez). */
   yardimBaglami?: string;
+  /** Kişinin son yazdıkları: öğrenilen cevaplardan en ilgilileri seçmek için. */
+  sonYazilan?: string;
 };
 
 function tlBicim(sayi: number) {
   return `${sayi.toLocaleString("tr-TR")} TL`;
+}
+
+/** Anlam taşımayan sık kelimeler (benzerlik hesabında sayılmaz). */
+const DOLGU_KELIMELER = new Set([
+  "merhaba", "selam", "merhabalar", "iyi", "gunler", "aksamlar", "icin", "ile", "ama", "bir", "bu", "su", "ben", "biz", "siz", "sen",
+  "var", "yok", "mi", "mu", "ne", "nasil", "nedir", "olur", "olarak", "gibi", "daha", "cok", "lutfen", "acaba", "sey", "ve", "veya", "da", "de",
+]);
+
+function anahtarKelimeler(metin: string): string[] {
+  return [...new Set(sadelestir(metin).split(/[^a-z0-9]+/).filter((k) => k.length >= 3 && !DOLGU_KELIMELER.has(k)))];
+}
+
+/** İki kelime aynı kökten mi? (Türkçe ekler için: ilk 5 harf ortak ya da biri diğerinin başı.) */
+function kokEs(a: string, b: string): boolean {
+  if (a === b) return true;
+  const kisa = a.length <= b.length ? a : b;
+  const uzun = a.length <= b.length ? b : a;
+  return kisa.length >= 4 && uzun.startsWith(kisa.slice(0, Math.min(kisa.length, 5)));
+}
+
+/**
+ * Öğrenilen cevapları, kişinin son yazdıklarına benzerliğe göre ayırır:
+ * `benzer` (en ilgili en fazla 12 kayıt) ve `diger` (en yeni kayıtlar).
+ * Böylece hafıza büyüdükçe ilgili cevap, en yeni 40 kaydın dışında kalsa da bulunur.
+ */
+export function ilgiliHafiza(hafiza: DmHafiza[], sonYazilan: string): { benzer: DmHafiza[]; diger: DmHafiza[] } {
+  const sorgu = anahtarKelimeler(sonYazilan);
+  const puanli = hafiza
+    .map((h) => {
+      const kelimeler = anahtarKelimeler(h.soru);
+      const ortak = sorgu.filter((k) => kelimeler.some((x) => kokEs(k, x))).length;
+      return { h, puan: kelimeler.length && sorgu.length ? ortak / Math.sqrt(kelimeler.length * sorgu.length) : 0 };
+    })
+    .filter((x) => x.puan >= 0.3)
+    .sort((a, b) => b.puan - a.puan)
+    .slice(0, 12);
+  const benzer = puanli.map((x) => x.h);
+  const diger = hafiza.filter((h) => !benzer.includes(h)).slice(0, PROMPTA_GIDEN_HAFIZA - benzer.length);
+  return { benzer, diger };
 }
 
 /** Yayında (aktif) olan gönderiler, en yeni önce. */
@@ -168,11 +216,17 @@ async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
     );
   }
 
-  const ornekler = hafiza.slice(0, PROMPTA_GIDEN_HAFIZA);
-  if (ornekler.length) {
+  const { benzer, diger } = ilgiliHafiza(hafiza, b.sonYazilan ?? "");
+  const hafizaSatiri = (h: DmHafiza) => `Soru: ${h.soru}\nCevabımız: ${h.dogru_cevap}`;
+  if (benzer.length) {
     parcalar.push(
-      "DAHA ÖNCE BİZİM VERDİĞİMİZ GERÇEK CEVAPLAR (Benzer sorularda bu bilgi ve üslubu birebir örnek al):\n" +
-        ornekler.map((h) => `Soru: ${h.soru}\nCevabımız: ${h.dogru_cevap}`).join("\n---\n")
+      "[BU MESAJA BENZER SORULARA DAHA ÖNCE BİZİM VERDİĞİMİZ CEVAPLAR] — Bunları yöneticimiz bizzat yazdı. Soru gerçekten benzerse cevabı buradaki bilgi ve üslupla ver (kişiye ve duruma göre uyarlayarak); bu durumda insana devretme.\n" +
+        benzer.map(hafizaSatiri).join("\n---\n")
+    );
+  }
+  if (diger.length) {
+    parcalar.push(
+      "DAHA ÖNCE VERDİĞİMİZ DİĞER CEVAPLAR (üslup ve bilgi için örnek al):\n" + diger.map(hafizaSatiri).join("\n---\n")
     );
   }
 
@@ -183,10 +237,11 @@ async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
   }
 
   parcalar.push(
-    "ÇIKTI BİÇİMİ: Önce kişiye gidecek cevabı yaz. Ardından, kişinin GÖRMEYECEĞİ şu üç etiketi ayrı satırlarda ekle:\n" +
+    "TAMLIK: Cevabı asla yarım bırakma. Bir sayı söylediysen ('iki ailemiz var' gibi) o kadarını eksiksiz yaz. Uzun açıklama yerine kısa ve tam cümleler kur.\n\n" +
+      "ÇIKTI BİÇİMİ: Önce kişiye gidecek cevabı yaz. Ardından, kişinin GÖRMEYECEĞİ şu üç etiketi ayrı satırlarda ekle:\n" +
       "[[KATEGORI: bagisci | yardim_isteyen | genel]]  (bağış/destek niyeti → bagisci; yardım/eşya/erzak isteyen → yardim_isteyen)\n" +
       "[[KAMPANYA: <kişinin ilgilendiği / destek olmak istediği gönderinin parantez içindeki kimliği veya yok>]]\n" +
-      "[[HAFIZA: kişi hakkında güncellenmiş 1-3 cümlelik özet — adı, ihtiyacı, destek durumu, ona söz verdiklerimiz]]\n" +
+      "[[HAFIZA: kişi hakkında güncel not — EN FAZLA 1 kısa cümle, en çok 15 kelime (adı, ne istediği, destek durumu)]]\n" +
       `İnsana devrediyorsan cevap yerine yalnızca ${INSANA_DEVRET} yaz ve yine etiketleri ekle.`
   );
 
@@ -250,16 +305,16 @@ export function sohbetiTemizle(gecmis: unknown): SohbetMesaji[] {
 /* OpenRouter                                                          */
 /* ------------------------------------------------------------------ */
 
-export async function openrouterCagir(
-  ayar: DmAyarlar,
-  sistem: string,
-  mesajlar: SohbetMesaji[],
-  // Düşük OpenRouter bakiyesinde 402 almamak için; 1-3 cümle + gizli etiketlere yeter.
-  maxTokens = 500
-): Promise<string> {
+/** Normal cevap için üst sınır; kesilirse bir kez iki katıyla yeniden denenir. */
+const CEVAP_TOKEN_SINIRI = 800;
+/** Bakiye çok düşükken (402) son çare olarak denenen sınır. */
+const DUSUK_BAKIYE_TOKEN_SINIRI = 450;
+
+type ModelYaniti = { metin: string; kesildi: boolean };
+
+async function modelIstegi(ayar: DmAyarlar, sistem: string, mesajlar: SohbetMesaji[], maxTokens: number) {
   const { openrouter } = etkinAnahtarlar(ayar);
   if (!openrouter) throw new Error("OpenRouter API anahtarı tanımlı değil.");
-
   const yanit = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -276,17 +331,74 @@ export async function openrouterCagir(
     }),
     signal: AbortSignal.timeout(50_000),
   });
-
   const veri = (await yanit.json().catch(() => null)) as {
-    choices?: { message?: { content?: string } }[];
+    choices?: { message?: { content?: string }; finish_reason?: string; native_finish_reason?: string }[];
     error?: { message?: string };
   } | null;
-  if (!yanit.ok) {
-    throw new Error(`OpenRouter hatası (${yanit.status}): ${veri?.error?.message ?? "bilinmiyor"}`);
+  const secim = veri?.choices?.[0];
+  return {
+    durum: yanit.status,
+    tamam: yanit.ok,
+    hata: veri?.error?.message ?? "bilinmiyor",
+    metin: secim?.message?.content?.trim() ?? "",
+    kesildi: /length|max_tokens/i.test(`${secim?.finish_reason ?? ""} ${secim?.native_finish_reason ?? ""}`),
+  };
+}
+
+/**
+ * Modeli çağırır. Cevap uzunluk sınırına takılıp yarıda kesildiyse bir kez
+ * iki katı sınırla yeniden dener; bakiye yetersizse (402) düşük sınırla dener.
+ * `kesildi: true` dönerse metin hâlâ eksiktir (çağıran taraf tam cümleye keser).
+ */
+async function modelCagir(
+  ayar: DmAyarlar,
+  sistem: string,
+  mesajlar: SohbetMesaji[],
+  maxTokens = CEVAP_TOKEN_SINIRI
+): Promise<ModelYaniti> {
+  let sonuc = await modelIstegi(ayar, sistem, mesajlar, maxTokens);
+  if (sonuc.durum === 402 && maxTokens > DUSUK_BAKIYE_TOKEN_SINIRI) {
+    sonuc = await modelIstegi(ayar, sistem, mesajlar, DUSUK_BAKIYE_TOKEN_SINIRI);
+  } else if (sonuc.tamam && sonuc.kesildi) {
+    const tekrar = await modelIstegi(ayar, sistem, mesajlar, maxTokens * 2);
+    if (tekrar.tamam && tekrar.metin) sonuc = tekrar;
   }
-  const metin = veri?.choices?.[0]?.message?.content?.trim();
-  if (!metin) throw new Error("OpenRouter boş cevap döndürdü.");
-  return metin;
+  if (!sonuc.tamam) throw new Error(`OpenRouter hatası (${sonuc.durum}): ${sonuc.hata}`);
+  if (!sonuc.metin) throw new Error("OpenRouter boş cevap döndürdü.");
+  return { metin: sonuc.metin, kesildi: sonuc.kesildi };
+}
+
+/**
+ * Yarıda kesilmiş metni son tamamlanmış cümlede / satırda bitirir; yarım
+ * kalan liste maddesi veya cümle takipçiye gönderilmez.
+ */
+export function tamCumleyeKes(metin: string): string {
+  const satirlar = metin.trimEnd().split("\n");
+  const son = satirlar[satirlar.length - 1].trimEnd();
+  // Satır zaten tamamlanmış mı? (noktalama / emoji ile ya da tam bir telefon numarasıyla bitiyor)
+  const sondakiRakamlar = (son.match(/[\d\s()+-]+$/)?.[0] ?? "").replace(/\D/g, "").length;
+  if (/[.!?…:)]$/.test(son) || /\p{Extended_Pictographic}️?$/u.test(son) || sondakiRakamlar >= 10) {
+    return satirlar.join("\n").trimEnd();
+  }
+  // Son tamamlanmış cümleyi bul; "2." gibi liste numarası cümle sonu sayılmaz.
+  let bitis = -1;
+  for (const m of son.matchAll(/[.!?…](?=\s)/g)) {
+    if (!/^\s*\d+$/.test(son.slice(0, m.index))) bitis = m.index;
+  }
+  if (bitis >= 0) satirlar[satirlar.length - 1] = son.slice(0, bitis + 1);
+  else satirlar.pop();
+  return satirlar.join("\n").trimEnd();
+}
+
+/** Tek seferlik metin üretimi (ör. teşekkür mesajı); kesilirse tam cümlede bitirilir. */
+export async function openrouterCagir(
+  ayar: DmAyarlar,
+  sistem: string,
+  mesajlar: SohbetMesaji[],
+  maxTokens = CEVAP_TOKEN_SINIRI
+): Promise<string> {
+  const { metin, kesildi } = await modelCagir(ayar, sistem, mesajlar, maxTokens);
+  return kesildi ? tamCumleyeKes(metin) || metin : metin;
 }
 
 export type AiKarari = {
@@ -304,9 +416,9 @@ export function ciktiyiAyristir(ham: string, kampanyalar: DmKampanya[]): AiKarar
   let ozet: string | null = null;
   for (const [, ad, degerHam] of ham.matchAll(ETIKET_DESENI)) {
     const deger = degerHam.trim();
-    const etiket = ad.toUpperCase();
+    const etiket = ad.toLocaleUpperCase("tr").replace(/İ/g, "I");
     if (etiket === "KATEGORI") {
-      const k = deger.toLocaleLowerCase("tr").replace(/[^a-z_]/g, "");
+      const k = deger.toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/[^a-z_]/g, "");
       if (k === "bagisci" || k === "yardim_isteyen" || k === "genel") kategori = k;
     } else if (etiket === "KAMPANYA") {
       const id = deger.replace(/[()\s]/g, "");
@@ -315,10 +427,17 @@ export function ciktiyiAyristir(ham: string, kampanyalar: DmKampanya[]): AiKarar
       ozet = deger.slice(0, 1500);
     }
   }
-  const cevap = ham
-    .replace(ETIKET_DESENI, "")
-    .replace(/\[\[[^\]]*\]\]/g, "")
-    .trim();
+
+  // Kişiye gidecek metin: ilk `[[` işaretinden sonrası (kapanmış ya da kapanmamış
+  // tüm gizli etiketler) ASLA gönderilmez. Etiketler cevaptan önce yazıldıysa
+  // (beklenmeyen sıra) yalnızca etiketler ayıklanır, kalan metin kullanılır.
+  let cevap = ham.replace(/\[\[[\s\S]*$/, "").trim();
+  if (!cevap) cevap = ham.replace(ETIKET_DESENI, "").replace(/\[\[[\s\S]*$/, "").trim();
+  // Kesilme tam etiket açılırken olduysa sonda tek "[" kalabilir.
+  cevap = cevap.replace(/\[+\s*$/, "").trim();
+  // IBAN her zaman boşluksuz gider (öğrenilen cevaplarda boşluklu yazılmış olsa bile).
+  cevap = cevap.replace(/\bTR\s?\d{2}(?:\s?\d{4}){5}\s?\d{2}\b/g, (iban) => iban.replace(/\s/g, ""));
+
   const devret = cevap.includes(INSANA_DEVRET);
   return { cevap: devret ? INSANA_DEVRET : cevap, devret, kategori, kampanya_id, ozet };
 }
@@ -330,8 +449,10 @@ export async function cevapUret(
   baglam: Omit<Baglam, "kampanyalar"> & { kampanyalar?: DmKampanya[] }
 ): Promise<AiKarari> {
   const kampanyalar = baglam.kampanyalar ?? (await kampanyalariOku());
-  const sistem = await sistemPromptu(ayar, { ...baglam, kampanyalar });
   const mesajlar = sohbetDuzenle([...sohbet]);
+  // Öğrenilen cevaplar, kişinin son yazdıklarına benzerliğe göre seçilir.
+  const sonYazilan = mesajlar.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join(" ");
+  const sistem = await sistemPromptu(ayar, { ...baglam, kampanyalar, sonYazilan });
   if (baglam.isaret && mesajlar.length) {
     const son = mesajlar[mesajlar.length - 1];
     if (son.role === "user") {
@@ -339,7 +460,10 @@ export async function cevapUret(
         "\n\n(Sistem notu: Bu bir hikaye/destek işareti — hikayedeki çocuğumuz için bağış/destek isteği olarak algıla; teşekkür et, link ve IBAN paylaş.)";
     }
   }
-  const karar = ciktiyiAyristir(await openrouterCagir(ayar, sistem, mesajlar), kampanyalar);
+  const yanit = await modelCagir(ayar, sistem, mesajlar);
+  const karar = ciktiyiAyristir(yanit.metin, kampanyalar);
+  // İki denemede de sınıra takıldıysa yarım cümle / yarım liste maddesi gönderilmez.
+  if (yanit.kesildi && !karar.devret) karar.cevap = tamCumleyeKes(karar.cevap);
   if (!karar.devret && !karar.cevap) throw new Error("Model boş cevap döndürdü.");
   if (baglam.isaret) karar.kategori = "bagisci";
   return karar;
@@ -535,7 +659,7 @@ export async function adminEchoIsle(kisiId: string, metin: string, mid?: string)
     const bizimki = mesajlar.some(
       (m) =>
         (mid && m.mid === mid) ||
-        (m.yon !== "gelen" && metinEsit(m.mesaj, temiz) && simdi - Date.parse(m.tarih) < 10 * 60 * 1000)
+        (m.yon !== "gelen" && metinIcerir(m.mesaj, temiz) && simdi - Date.parse(m.tarih) < 10 * 60 * 1000)
     );
     if (bizimki) return;
   }
@@ -608,7 +732,7 @@ export async function tesekkurMesajiUret(
   sohbet.push({ role: "user", content: "[Teşekkür mesajını şimdi yaz]" });
   try {
     const ham = await openrouterCagir(ayar, sistem, sohbetDuzenle(sohbet), 500);
-    const temiz = ham.replace(/\[\[[^\]]*\]\]/g, "").replace(/^["']|["']$/g, "").trim();
+    const temiz = ham.replace(/\[\[[\s\S]*$/, "").replace(/^["']|["']$/g, "").trim();
     return temiz && !temiz.includes(INSANA_DEVRET) ? temiz : sablon;
   } catch (err) {
     console.error("Kişisel teşekkür üretilemedi, şablon kullanılıyor:", err);
