@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faBoxOpen,
@@ -25,9 +26,11 @@ import IadeYonetimi from "@/components/admin/IadeYonetimi";
 import UrunYonetimi from "@/components/admin/UrunYonetimi";
 import BagisYonetimi from "@/components/admin/BagisYonetimi";
 import SssYonetimi from "@/components/admin/SssYonetimi";
-import DmAsistaniManager from "@/components/admin/DmAsistaniManager";
 
 type ModulId = "gonderiler" | "talepler" | "iadeler" | "urunler" | "bagislar" | "sss" | "dm";
+
+/** Ayrı tam ekran sayfada açılan modüller. */
+const AYRI_SAYFA: Partial<Record<ModulId, string>> = { dm: "/admin/dm-asistani" };
 
 // Mobil sütunda 3x2 ızgara olarak gösterilir; sıra bilinçli seçilmiştir.
 const MODULLER: { id: ModulId; etiket: string; ikon: IconDefinition }[] = [
@@ -48,6 +51,7 @@ export default function AdminPanel() {
   const [ozet, setOzet] = useState<Ozet | null>(null);
   const [aktifModul, setAktifModul] = useState<ModulId>("gonderiler");
   const menuRef = useRef<HTMLElement>(null);
+  const router = useRouter();
 
   /** Oturumu sunucuda doğrular (profiles kaydı) ve özet verisini getirir. */
   const dogrulaVeOzetGetir = useCallback(async () => {
@@ -100,6 +104,11 @@ export default function AdminPanel() {
   };
 
   const modulSec = (id: ModulId) => {
+    const sayfa = AYRI_SAYFA[id];
+    if (sayfa) {
+      router.push(sayfa);
+      return;
+    }
     setAktifModul(id);
     // Menü ekranın üstünde kalmışsa modül başlangıcı görünür olsun.
     const menu = menuRef.current;
@@ -179,7 +188,6 @@ export default function AdminPanel() {
               {aktifModul === "urunler" && <UrunYonetimi />}
               {aktifModul === "bagislar" && <BagisYonetimi />}
               {aktifModul === "sss" && <SssYonetimi />}
-              {aktifModul === "dm" && <DmAsistaniManager />}
             </div>
           </div>
         )}

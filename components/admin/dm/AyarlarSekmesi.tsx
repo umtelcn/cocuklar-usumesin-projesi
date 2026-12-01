@@ -11,9 +11,9 @@ import type { AyarKaydet, Ayarlar, Hafiza } from "@/components/admin/dm/tipler";
 const SITE = "https://www.cocuklarusumesindestek.com";
 const WEBHOOK_URL = `${SITE}/api/instagram-webhook`;
 
-const MANYCHAT_GOVDE = `Body → "Add Full Subscriber Data" (tek tık, başka alan gerekmez)
+const MANYCHAT_GOVDE = `"Add Full Subscriber Data" seçin (başka alan gerekmez)
 
-veya elle:
+veya elle JSON:
 {
   "subscriber_id": "{{user_id}}",
   "ig_username": "{{ig_username}}",
@@ -22,9 +22,16 @@ veya elle:
   "type": "dm"
 }`;
 
+type Bolum = "yapay_zeka" | "hafiza" | "baglantilar";
+const BOLUMLER: { id: Bolum; etiket: string }[] = [
+  { id: "yapay_zeka", etiket: "Yapay zeka" },
+  { id: "hafiza", etiket: "Öğrenilenler" },
+  { id: "baglantilar", etiket: "Bağlantılar" },
+];
+
 const KAYNAK_ROZETI: Record<Hafiza["kaynak"], { etiket: string; sinif: string }> = {
-  instagram_admin: { etiket: "Instagram'dan öğrendi", sinif: "bg-violet-50 text-violet-700 border-violet-100" },
-  panel_ogreti: { etiket: "Panelden öğretildi", sinif: "bg-sky-50 text-sky-700 border-sky-100" },
+  instagram_admin: { etiket: "Sizin Instagram cevabınız", sinif: "bg-violet-50 text-violet-700 border-violet-100" },
+  panel_ogreti: { etiket: "Elle öğretildi", sinif: "bg-sky-50 text-sky-700 border-sky-100" },
 };
 
 function KopyaAlani({ etiket, deger }: { etiket: string; deger: string }) {
@@ -72,6 +79,7 @@ export default function AyarlarSekmesi({
   const [yeniCevap, setYeniCevap] = useState("");
   const [hafizaEkleniyor, setHafizaEkleniyor] = useState(false);
   const [hafizaArama, setHafizaArama] = useState("");
+  const [bolum, setBolum] = useState<Bolum>("yapay_zeka");
 
   const guncelle = <K extends keyof Ayarlar>(alan: K, deger: Ayarlar[K]) => setTaslak((a) => ({ ...a, [alan]: deger }));
 
@@ -125,93 +133,132 @@ export default function AyarlarSekmesi({
     ? hafiza.filter((h) => `${h.soru} ${h.dogru_cevap}`.toLocaleLowerCase("tr").includes(terim))
     : hafiza;
 
+  const kaydetDugmesi = (
+    <button type="submit" disabled={kaydediliyor} className={`${BUTON.ana} w-full sm:w-auto`}>
+      <FontAwesomeIcon icon={kaydediliyor ? faSpinner : faFloppyDisk} spin={kaydediliyor} /> Kaydet
+    </button>
+  );
+
   return (
-    <div className="min-w-0 space-y-3">
-      <form onSubmit={kaydet} className="donation-panel min-w-0 space-y-4 p-4">
-        <h3 className="text-sm font-bold text-gray-800">⚙️ Yapay Zeka Ayarları</h3>
-        <ModelSecici secili={taslak.model} sec={(id) => guncelle("model", id)} />
+    <div className="min-w-0 space-y-4">
+      <div role="tablist" aria-label="Ayar bölümleri" className="grid grid-cols-3 gap-1 rounded-xl bg-gray-200/70 p-1">
+        {BOLUMLER.map((b) => (
+          <button
+            key={b.id}
+            type="button"
+            role="tab"
+            aria-selected={bolum === b.id}
+            onClick={() => setBolum(b.id)}
+            className={`ui-focus rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:text-sm ${bolum === b.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+          >
+            {b.etiket}
+          </button>
+        ))}
+      </div>
 
-        <div>
-          <label htmlFor="dm-gecikme" className={ETIKET_SINIFI}>Cevap Gecikmesi (Saniye)</label>
-          <input id="dm-gecikme" type="number" min={0} max={60} value={taslak.gecikme_saniye} onChange={(e) => guncelle("gecikme_saniye", Number(e.target.value))} className={ALAN_SINIFI} />
-          <p className="mt-1 text-[11px] text-gray-500">Bu sürede kişi yeni mesaj atarsa AI hepsini birlikte, tek cevapla yanıtlar.</p>
-        </div>
+      {bolum === "yapay_zeka" && (
+        <form onSubmit={kaydet} className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+          <div>
+            <h2 className="text-sm font-bold text-gray-900">Yapay zeka</h2>
+            <p className="text-xs text-gray-500">Hangi modelin, ne kadar bekleyip, hangi üslupla cevap vereceği.</p>
+          </div>
+          <ModelSecici secili={taslak.model} sec={(id) => guncelle("model", id)} />
 
-        <div>
-          <label htmlFor="dm-talimat" className={ETIKET_SINIFI}>Konuşma Üslubu ve Sistem Kuralları</label>
-          <textarea id="dm-talimat" rows={12} value={taslak.sistem_talimati} onChange={(e) => guncelle("sistem_talimati", e.target.value)} className={`${METIN_ALANI_SINIFI} text-xs`} />
-          <p className="mt-1 text-[11px] text-gray-500">
-            Bunlara ek olarak AI her cevapta otomatik olarak şunları bilir: aktif hikaye, çocuk kampanyaları, sitedeki güncel bağış kalemleri
-            (urunler), son gönderiler (instagram_posts), kişinin hafızası ve son 15 mesajı, öğrenilen cevaplar.
-          </p>
-        </div>
+          <div>
+            <label htmlFor="dm-gecikme" className={ETIKET_SINIFI}>Cevaplamadan önce bekleme (saniye)</label>
+            <input id="dm-gecikme" type="number" min={0} max={60} value={taslak.gecikme_saniye} onChange={(e) => guncelle("gecikme_saniye", Number(e.target.value))} className={`${ALAN_SINIFI} max-w-[140px]`} />
+            <p className="mt-1 text-[11px] text-gray-500">Kişi bu sürede art arda yazarsa hepsine tek cevap verilir. Önerilen: 8.</p>
+          </div>
 
-        <div className="space-y-3 rounded-xl border border-gray-200 p-3.5">
-          <p className="text-sm font-semibold text-gray-700">🔑 API Anahtarları</p>
           <div>
-            <label htmlFor="dm-or" className={ETIKET_SINIFI}>OpenRouter API Key</label>
-            <input id="dm-or" type="password" autoComplete="off" value={taslak.openrouter_api_key} onChange={(e) => guncelle("openrouter_api_key", e.target.value)} placeholder={ayar.env_openrouter ? "Ortam değişkeninden kullanılıyor" : "sk-or-..."} className={ALAN_SINIFI} />
-          </div>
-          <div>
-            <label htmlFor="dm-ig" className={ETIKET_SINIFI}>Instagram Access Token</label>
-            <input id="dm-ig" type="password" autoComplete="off" value={taslak.instagram_access_token} onChange={(e) => guncelle("instagram_access_token", e.target.value)} placeholder={ayar.env_instagram ? "Ortam değişkeninden kullanılıyor" : "IGAA..."} className={ALAN_SINIFI} />
-          </div>
-          <div>
-            <label htmlFor="dm-vt" className={ETIKET_SINIFI}>Instagram Verify Token</label>
-            <input id="dm-vt" value={taslak.instagram_verify_token} onChange={(e) => guncelle("instagram_verify_token", e.target.value)} className={ALAN_SINIFI} />
-          </div>
-          <div>
-            <label htmlFor="dm-mc" className={ETIKET_SINIFI}>ManyChat API Key (isteğe bağlı)</label>
-            <input id="dm-mc" type="password" autoComplete="off" value={taslak.manychat_api_key} onChange={(e) => guncelle("manychat_api_key", e.target.value)} placeholder={ayar.env_manychat ? "Ortam değişkeninden kullanılıyor" : "ManyChat → Settings → API"} className={ALAN_SINIFI} />
-            <p className="mt-1 text-[11px] text-gray-500">Girilirse ManyChat cevapları gecikmeli olarak API ile gönderilir; girilmezse cevap anında Dynamic Block olarak döner.</p>
-          </div>
-          <p className="text-[11px] text-gray-500">Anahtarlar özel (herkese kapalı) depolamada saklanır ve maskeli gösterilir. Değiştirmek için yeni değeri yazıp kaydedin.</p>
-        </div>
-
-        <button type="submit" disabled={kaydediliyor} className={`${BUTON.ana} w-full`}>
-          <FontAwesomeIcon icon={kaydediliyor ? faSpinner : faFloppyDisk} spin={kaydediliyor} /> Ayarları Kaydet
-        </button>
-      </form>
-
-      <section className="donation-panel min-w-0 space-y-3 p-4">
-        <h3 className="text-sm font-bold text-gray-800">🔗 Bağlantı Bilgileri</h3>
-        <div className="space-y-3 rounded-xl border border-gray-200 p-3.5">
-          <p className="text-xs font-semibold text-gray-700">Meta (Instagram) Webhook</p>
-          <KopyaAlani etiket="Callback URL (Meta paneline yapıştırın)" deger={WEBHOOK_URL} />
-          <KopyaAlani etiket="Verify Token" deger={ayar.instagram_verify_token} />
-          <p className="text-[11px] text-gray-500">Abone olunacak alanlar: <b>messages</b>, <b>messaging_reactions</b>, <b>comments</b> (yorum cevaplayıcı için).</p>
-        </div>
-        <div className="space-y-3 rounded-xl border border-gray-200 p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-gray-700">ManyChat External Request</p>
-            <button type="button" onClick={() => void gizliYenile()} className="text-[11px] font-medium text-orange-600 hover:text-orange-700">
-              <FontAwesomeIcon icon={faRotate} className="mr-1" /> Anahtarı yenile
-            </button>
-          </div>
-          {ayar.manychat_gizli_anahtar ? (
-            <KopyaAlani etiket="POST URL (gizli anahtar içerir, paylaşmayın)" deger={manychatUrl} />
-          ) : (
-            <p className="text-[11px] text-gray-500">Gizli anahtar ortam değişkeninden (MANYCHAT_WEBHOOK_TOKEN) kullanılıyor.</p>
-          )}
-          <div>
-            <span className={ETIKET_SINIFI}>Body (JSON)</span>
-            <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl bg-gray-900 p-3 text-[11px] text-gray-100">{MANYCHAT_GOVDE}</pre>
+            <label htmlFor="dm-talimat" className={ETIKET_SINIFI}>Konuşma üslubu ve kurallar</label>
+            <textarea id="dm-talimat" rows={12} value={taslak.sistem_talimati} onChange={(e) => guncelle("sistem_talimati", e.target.value)} className={`${METIN_ALANI_SINIFI} text-xs leading-relaxed`} />
             <p className="mt-1 text-[11px] text-gray-500">
-              Hikaye yanıtı akışında URL&apos;ye <code>&amp;type=story_reply</code>, hikaye etiketlemede <code>&amp;type=story_mention</code>, yorum
-              akışında <code>&amp;type=comment</code> ekleyin. Response mapping gerekmez (Dynamic Block döner); Custom Field&apos;a yazmak için{" "}
-              <code>&amp;yanit=json</code> ekleyip <code>$.cevap</code> eşleyin. Cevap 8 sn&apos;de yetişmezse ManyChat API anahtarıyla ayrıca
-              gönderilir; <code>&amp;mod=gecikmeli</code> ayarlardaki gecikmeyi uygular. <code>secret</code> olarak Instagram Verify Token da kabul edilir.
+              Asistan bunlara ek olarak her cevapta şunları kendiliğinden bilir: yayındaki hikaye, kampanyalar, sitedeki bağış kalemleri ve
+              fiyatları, son gönderiler, kişinin notu ve son 15 mesajı, öğrenilen cevaplar.
             </p>
           </div>
-        </div>
-      </section>
+          {kaydetDugmesi}
+        </form>
+      )}
 
-      <section className="donation-panel min-w-0 space-y-3 p-4">
+      {bolum === "baglantilar" && (
+        <>
+          <form onSubmit={kaydet} className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+            <div>
+              <h2 className="text-sm font-bold text-gray-900">API anahtarları</h2>
+              <p className="text-xs text-gray-500">Gizli depolamada saklanır, burada maskeli görünür. Değiştirmek için yeni değeri yazıp kaydedin.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="dm-or" className={ETIKET_SINIFI}>OpenRouter API anahtarı</label>
+                <input id="dm-or" type="password" autoComplete="off" value={taslak.openrouter_api_key} onChange={(e) => guncelle("openrouter_api_key", e.target.value)} placeholder={ayar.env_openrouter ? "Ortam değişkeninden kullanılıyor" : "sk-or-..."} className={ALAN_SINIFI} />
+              </div>
+              <div>
+                <label htmlFor="dm-ig" className={ETIKET_SINIFI}>Instagram erişim anahtarı</label>
+                <input id="dm-ig" type="password" autoComplete="off" value={taslak.instagram_access_token} onChange={(e) => guncelle("instagram_access_token", e.target.value)} placeholder={ayar.env_instagram ? "Ortam değişkeninden kullanılıyor" : "IGAA..."} className={ALAN_SINIFI} />
+              </div>
+              <div>
+                <label htmlFor="dm-vt" className={ETIKET_SINIFI}>Instagram doğrulama kodu (Verify Token)</label>
+                <input id="dm-vt" value={taslak.instagram_verify_token} onChange={(e) => guncelle("instagram_verify_token", e.target.value)} className={ALAN_SINIFI} />
+              </div>
+              <div>
+                <label htmlFor="dm-mc" className={ETIKET_SINIFI}>ManyChat API anahtarı</label>
+                <input id="dm-mc" type="password" autoComplete="off" value={taslak.manychat_api_key} onChange={(e) => guncelle("manychat_api_key", e.target.value)} placeholder={ayar.env_manychat ? "Ortam değişkeninden kullanılıyor" : "ManyChat → Settings → API"} className={ALAN_SINIFI} />
+              </div>
+            </div>
+            {kaydetDugmesi}
+          </form>
+
+          <section className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+            <div>
+              <h2 className="text-sm font-bold text-gray-900">Meta (Instagram) webhook</h2>
+              <p className="text-xs text-gray-500">Meta geliştirici panelinde Instagram webhook ayarına yapıştırın.</p>
+            </div>
+            <KopyaAlani etiket="Callback URL" deger={WEBHOOK_URL} />
+            <KopyaAlani etiket="Verify Token" deger={ayar.instagram_verify_token} />
+            <p className="text-[11px] text-gray-500">Abone olunacak alanlar: <b>messages</b>, <b>messaging_reactions</b>, <b>comments</b>.</p>
+          </section>
+
+          <section className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-gray-900">ManyChat</h2>
+                <p className="text-xs text-gray-500">Actions → External Request ile bağlayın.</p>
+              </div>
+              <button type="button" onClick={() => void gizliYenile()} className="shrink-0 text-[11px] font-medium text-orange-600 hover:text-orange-700">
+                <FontAwesomeIcon icon={faRotate} className="mr-1" /> Anahtarı yenile
+              </button>
+            </div>
+            {!ayar.manychat_api_key && !ayar.env_manychat && (
+              <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+                External Request ile cevapların Instagram&apos;a gitmesi için yukarıya <b>ManyChat API anahtarını</b> girmeniz gerekir.
+              </p>
+            )}
+            {ayar.manychat_gizli_anahtar ? (
+              <KopyaAlani etiket="Request URL (POST) · gizli anahtar içerir, paylaşmayın" deger={manychatUrl} />
+            ) : (
+              <p className="text-[11px] text-gray-500">Gizli anahtar ortam değişkeninden (MANYCHAT_WEBHOOK_TOKEN) kullanılıyor.</p>
+            )}
+            <div>
+              <span className={ETIKET_SINIFI}>Body</span>
+              <pre className="overflow-x-auto whitespace-pre-wrap rounded-xl bg-gray-900 p-3 text-[11px] text-gray-100">{MANYCHAT_GOVDE}</pre>
+            </div>
+            <ul className="list-disc space-y-1 pl-4 text-[11px] text-gray-500">
+              <li>Hikaye yanıtı akışında URL&apos;nin sonuna <code>&amp;type=story_reply</code>, yorum akışında <code>&amp;type=comment</code> ekleyin.</li>
+              <li>Response mapping gerekmez; cevap ManyChat API ile doğrudan DM&apos;e gönderilir.</li>
+            </ul>
+          </section>
+        </>
+      )}
+
+      {bolum === "hafiza" && (
+      <section className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
         <div>
-          <h3 className="text-sm font-bold text-gray-800">🧠 Öğrenen Hafıza ({hafiza.length})</h3>
-          <p className="text-[11px] text-gray-500">
-            AI benzer sorularda bu cevapların bilgisini ve üslubunu örnek alır. Instagram&apos;dan elle verdiğiniz cevaplar ve sohbetlerdeki
-            &quot;✏️ Doğrusunu Öğret&quot; düzeltmeleri buraya otomatik eklenir.
+          <h2 className="text-sm font-bold text-gray-900">Öğrenilen cevaplar ({hafiza.length})</h2>
+          <p className="text-xs text-gray-500">
+            Asistan benzer sorularda bu cevapları örnek alır. Instagram&apos;dan sizin verdiğiniz cevaplar ve &quot;Doğrusunu öğret&quot; ile
+            yaptığınız düzeltmeler buraya kendiliğinden eklenir.
           </p>
         </div>
         <form onSubmit={hafizaElleEkle} className="space-y-2 rounded-xl border border-gray-200 bg-gray-50 p-3">
@@ -249,6 +296,7 @@ export default function AyarlarSekmesi({
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

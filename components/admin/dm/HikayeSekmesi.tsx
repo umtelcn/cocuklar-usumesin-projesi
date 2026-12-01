@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faFloppyDisk, faPaperPlane, faSpinner } from "@fortawesome/free-solid-svg-icons";
 import { erisimAnahtari, hataMesaji } from "@/lib/adminApi";
-import { BUTON, Dugme, ETIKET_SINIFI, METIN_ALANI_SINIFI, ALAN_SINIFI } from "@/components/admin/ortak";
+import { ALAN_SINIFI, BUTON, ETIKET_SINIFI, METIN_ALANI_SINIFI } from "@/components/admin/ortak";
 import { OgretFormu } from "@/components/admin/dm/parcalar";
 import { KATEGORI_ROZETI, type AyarKaydet, type Ayarlar, type Kampanya, type Kategori } from "@/components/admin/dm/tipler";
+import type { Sekme } from "@/components/admin/dm/DmAsistaniEkrani";
 
 type TestTuru = "dm" | "hikaye_yaniti" | "yorum";
 
@@ -29,11 +30,13 @@ export default function HikayeSekmesi({
   kampanyalar,
   ayarKaydet,
   hafizayaKaydet,
+  sekmeAc,
 }: {
   ayar: Ayarlar;
   kampanyalar: Kampanya[];
   ayarKaydet: AyarKaydet;
   hafizayaKaydet: (soru: string, cevap: string) => Promise<boolean>;
+  sekmeAc: (s: Sekme) => void;
 }) {
   const [konu, setKonu] = useState(ayar.aktif_hikaye_konusu);
   const [kampanyaId, setKampanyaId] = useState(ayar.aktif_kampanya_id);
@@ -101,11 +104,14 @@ export default function HikayeSekmesi({
   };
 
   return (
-    <div className="min-w-0 space-y-3">
-      <form onSubmit={kaydet} className="donation-panel min-w-0 space-y-4 p-4">
-        <h3 className="text-sm font-bold text-gray-800">📲 Aktif Hikaye / Gönderi</h3>
+    <div className="min-w-0 space-y-4">
+      <form onSubmit={kaydet} className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
         <div>
-          <label htmlFor="dm-hikaye" className={ETIKET_SINIFI}>Şu an yayında olan hikaye / gönderi</label>
+          <h2 className="text-sm font-bold text-gray-900">Yayındaki hikaye</h2>
+          <p className="text-xs text-gray-500">Hikayeye gelen yanıtları asistan bu bilgiyle anlar.</p>
+        </div>
+        <div>
+          <label htmlFor="dm-hikaye" className={ETIKET_SINIFI}>Hikayede ne anlatılıyor?</label>
           <textarea
             id="dm-hikaye"
             rows={3}
@@ -115,60 +121,48 @@ export default function HikayeSekmesi({
             placeholder="Örn: Yırtık Galatasaray formalı çocuğumuz ve hasta dedesi için yatak isteyen kızımız"
             className={METIN_ALANI_SINIFI}
           />
-          <p className="mt-1 text-[11px] text-gray-500">Hikayeye gelen yanıtlar ve &quot;ne yapıyorsunuz&quot; soruları bu bilgiyle cevaplanır.</p>
         </div>
         <div>
-          <label htmlFor="dm-akt-kmp" className={ETIKET_SINIFI}>Bu hikayenin kampanyası (yeni bağışçılar buraya eklenir)</label>
+          <label htmlFor="dm-akt-kmp" className={ETIKET_SINIFI}>Hangi kampanyaya ait?</label>
           <select id="dm-akt-kmp" value={kampanyaId} onChange={(e) => setKampanyaId(e.target.value)} className={ALAN_SINIFI}>
-            <option value="">— Kampanya seçilmedi —</option>
+            <option value="">Seçilmedi</option>
             {kampanyalar.map((k) => (
               <option key={k.id} value={k.id}>{k.baslik}{k.durum === "tamamlandi" ? " (tamamlandı)" : ""}</option>
             ))}
           </select>
+          <p className="mt-1 text-[11px] text-gray-500">Destek olmak isteyenler bu kampanyanın bağışçılarına eklenir.</p>
         </div>
-        <button type="submit" disabled={kaydediliyor} className={`${BUTON.ana} w-full`}>
-          <FontAwesomeIcon icon={kaydediliyor ? faSpinner : faFloppyDisk} spin={kaydediliyor} /> Hikaye Bilgisini Kaydet
-        </button>
+        {(konu !== ayar.aktif_hikaye_konusu || kampanyaId !== ayar.aktif_kampanya_id) && (
+          <button type="submit" disabled={kaydediliyor} className={`${BUTON.ana} w-full`}>
+            <FontAwesomeIcon icon={kaydediliyor ? faSpinner : faFloppyDisk} spin={kaydediliyor} /> Kaydet
+          </button>
+        )}
 
-        <div className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-rose-100 bg-rose-50/60 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-800">Hikayeye ❤️ / İşaret Bırakanları Bağış İsteği Olarak Algıla</p>
-            <p className="text-[11px] text-gray-600">
-              Açıkken takipçi yalnızca kalp (❤️ 🤍 🌸 🙌), emoji veya &quot;ben&quot;, &quot;destek&quot;, &quot;+&quot; yazarsa AI bunu hikayedeki
-              çocuğa destek isteği sayar; samimi teşekkür + bağış linki + Ziraat IBAN gönderir ve kişiyi aktif kampanyaya ekler.
-            </p>
-          </div>
-          <Dugme acik={ayar.hikaye_isaret_modu} degistir={(v) => void ayarKaydet({ hikaye_isaret_modu: v }, v ? "İşaret algılama açıldı." : "İşaret algılama kapatıldı.")} etiket="Hikaye işaret modu" />
-        </div>
-
-        <div className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-gray-200 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-800">💬 Yorum Cevaplayıcı</p>
-            <p className="text-[11px] text-gray-600">Gönderilerimize gelen yorumlara kısa, herkese açık cevap verir (IBAN yazmaz, DM&apos;e yönlendirir).</p>
-          </div>
-          <Dugme acik={ayar.yorum_cevapla_aktif} degistir={(v) => void ayarKaydet({ yorum_cevapla_aktif: v }, v ? "Yorum cevaplayıcı başlatıldı." : "Yorum cevaplayıcı durduruldu.")} etiket="Yorum cevaplayıcı" />
-        </div>
       </form>
 
-      <section className="donation-panel min-w-0 space-y-3 p-4">
+      <section className="min-w-0 space-y-3 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-gray-800">🧪 Canlı Simülasyon Test Sohbeti</h3>
+          <h2 className="text-sm font-bold text-gray-900">Asistanı deneyin</h2>
           {sohbet.length > 0 && (
             <button type="button" onClick={() => setSohbet([])} className="text-xs text-gray-500 hover:text-gray-700">Temizle</button>
           )}
         </div>
-        <p className="text-[11px] text-gray-500">Kayıtlı ayarlarla çalışır; Instagram&apos;a mesaj gönderilmez, CRM&apos;e kayıt yazılmaz.</p>
-        <div className="max-h-96 min-h-[140px] space-y-2 overflow-y-auto rounded-xl bg-gray-50 p-3">
-          {sohbet.length === 0 && <p className="py-6 text-center text-xs text-gray-400">Bir takipçi gibi yazın veya ❤️ hikaye yanıtı gönderin…</p>}
+        <p className="text-xs text-gray-500">
+          Bir takipçi gibi yazın, asistanın ne cevap vereceğini görün. Instagram&apos;a hiçbir şey gönderilmez. Kalp algılama:{" "}
+          <b className={ayar.hikaye_isaret_modu ? "text-emerald-600" : "text-gray-600"}>{ayar.hikaye_isaret_modu ? "açık" : "kapalı"}</b>{" "}
+          <button type="button" onClick={() => sekmeAc("ozet")} className="font-semibold text-orange-600 hover:text-orange-700">(değiştir)</button>
+        </p>
+        <div className="h-80 space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-3 sm:h-96">
+          {sohbet.length === 0 && <p className="py-10 text-center text-xs text-gray-400">Aşağıya bir mesaj yazın veya hazır örneklerden birine dokunun.</p>}
           {sohbet.map((b, i) => (
             <div key={i} className={`flex ${b.kim === "ben" ? "justify-end" : "justify-start"}`}>
               <div
                 className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${
                   b.kim === "ben"
-                    ? "rounded-br-sm bg-gradient-to-r from-orange-500 to-red-500 text-white"
+                    ? "rounded-br-md bg-gray-800 text-white"
                     : b.hata
                       ? "rounded-bl-sm border border-red-100 bg-red-50 text-red-600"
-                      : "rounded-bl-sm border border-gray-200 bg-white text-gray-800"
+                      : "rounded-bl-md bg-orange-500 text-white"
                 }`}
               >
                 {b.kim === "ben" && b.tur && b.tur !== "dm" && <span className="block text-[10px] font-semibold opacity-80">{TUR_ON_EKI[b.tur]}</span>}
@@ -180,14 +174,14 @@ export default function HikayeSekmesi({
                     {b.kampanya && <span className="rounded-full bg-orange-50 px-1.5 text-[10px] font-semibold text-orange-700">🎁 {b.kampanya}</span>}
                   </span>
                 )}
-                {b.devret && <span className="mt-1 block text-[10px] font-semibold text-amber-600">Gerçekte cevap gönderilmez, ⚠️ yöneticiye bırakılır.</span>}
+                {b.devret && <span className="mt-1 block text-[11px] font-semibold text-white/90">Gerçekte cevap gönderilmez; mesaj size bırakılır.</span>}
                 {b.kim === "ai" && !b.hata && b.soru && ogretilen !== i && (
-                  <button type="button" onClick={() => setOgretilen(i)} className="mt-1.5 block text-[11px] font-semibold text-orange-600 hover:text-orange-700">
-                    ✏️ Doğrusunu Öğret
+                  <button type="button" onClick={() => setOgretilen(i)} className="mt-1.5 block text-[11px] font-semibold text-white/90 underline hover:text-white">
+                    Doğrusunu öğret
                   </button>
                 )}
                 {b.kim === "ai" && b.soru && ogretilen === i && (
-                  <OgretFormu soru={b.soru} baslangic={b.devret ? "" : b.metin} kaydet={hafizayaKaydet} kapat={() => setOgretilen(null)} />
+                  <div className="text-gray-800"><OgretFormu soru={b.soru} baslangic={b.devret ? "" : b.metin} kaydet={hafizayaKaydet} kapat={() => setOgretilen(null)} /></div>
                 )}
               </div>
             </div>
@@ -202,17 +196,18 @@ export default function HikayeSekmesi({
           <div ref={sonRef} />
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={bekliyor} onClick={() => void testGonder("❤️", "hikaye_yaniti")} className={BUTON.ikincil}>❤️ Hikaye Yanıtı Gönder</button>
-          <button type="button" disabled={bekliyor} onClick={() => void testGonder("ben", "hikaye_yaniti")} className={BUTON.ikincil}>&quot;ben&quot; yanıtı</button>
-          <button type="button" disabled={bekliyor} onClick={() => void testGonder("🙌🤍", "dm")} className={BUTON.ikincil}>🙌🤍 DM</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-gray-500">Hazır örnek:</span>
+          <button type="button" disabled={bekliyor} onClick={() => void testGonder("❤️", "hikaye_yaniti")} className="rounded-full bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50">❤️ hikayeye kalp</button>
+          <button type="button" disabled={bekliyor} onClick={() => void testGonder("ben", "hikaye_yaniti")} className="rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-200 disabled:opacity-50">&quot;ben&quot;</button>
+          <button type="button" disabled={bekliyor} onClick={() => void testGonder("Nasıl bağış yapabilirim?", "dm")} className="rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-200 disabled:opacity-50">Nasıl bağış yaparım?</button>
           <label className="ml-auto flex items-center gap-1.5 text-[11px] text-gray-600">
-            <input type="checkbox" checked={yorumModu} onChange={(e) => setYorumModu(e.target.checked)} /> Yorum olarak test et
+            <input type="checkbox" checked={yorumModu} onChange={(e) => setYorumModu(e.target.checked)} /> Yorum gibi dene
           </label>
         </div>
         <form onSubmit={formGonder} className="flex min-w-0 gap-2">
           <input value={testMesaj} onChange={(e) => setTestMesaj(e.target.value)} placeholder={yorumModu ? "Gönderiye yorum yazın…" : "Mesaj yazın…"} maxLength={2000} aria-label="Test mesajı" className={ALAN_SINIFI} />
-          <button type="submit" disabled={bekliyor || !testMesaj.trim()} aria-label="Gönder" className={`${BUTON.ana} shrink-0`}>
+          <button type="submit" disabled={bekliyor || !testMesaj.trim()} aria-label="Gönder" className="ui-focus flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-40">
             <FontAwesomeIcon icon={faPaperPlane} />
           </button>
         </form>
