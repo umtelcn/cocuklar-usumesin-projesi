@@ -1,4 +1,5 @@
 import { supabaseAdminOlustur } from "@/lib/server/supabaseAdmin";
+import { talepMetniCoz } from "@/lib/talepBicimi";
 
 /**
  * Şehir bazlı yardım talebi eşleştirme: elden yardım / 2. el eşya vermek
@@ -115,15 +116,26 @@ async function aktifBasvurular(): Promise<Basvuru[]> {
   }
   const liste = (data ?? [])
     .filter((r) => !KAPALI_DURUMLAR.has(sadelestir(String(r.durum ?? "")).replace(/\s+/g, "")))
-    .map((r) => ({
-      id: String(r.id),
-      ad_soyad: String(r.ad_soyad ?? "").trim(),
-      telefon: String(r.telefon ?? "").trim(),
-      il: String(r.il ?? "").trim(),
-      ilce: String(r.ilce ?? "").trim(),
-      mesaj: String(r.mesaj ?? "").replace(/\s+/g, " ").trim(),
-      created_at: String(r.created_at ?? ""),
-    }));
+    .map((r) => {
+      // Yeni formla gelen başvurularda açık adres satırı asistana hiç verilmez.
+      const cozulmus = talepMetniCoz(String(r.mesaj ?? ""));
+      return {
+        onay: cozulmus.paylasimOnayi,
+        kayit: {
+          id: String(r.id),
+          ad_soyad: String(r.ad_soyad ?? "").trim(),
+          telefon: String(r.telefon ?? "").trim(),
+          il: String(r.il ?? "").trim(),
+          ilce: String(r.ilce ?? "").trim(),
+          mesaj: cozulmus.ihtiyac,
+          created_at: String(r.created_at ?? ""),
+        },
+      };
+    })
+    // Formda bağışçılarla paylaşıma açıkça izin vermeyenler önerilmez.
+    // (Onay sorusu eklenmeden önceki başvurular eskisi gibi değerlendirilir.)
+    .filter((x) => x.onay !== false)
+    .map((x) => x.kayit);
   onbellek = { zaman: Date.now(), liste };
   return liste;
 }
