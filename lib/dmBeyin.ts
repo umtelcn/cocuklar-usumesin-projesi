@@ -13,6 +13,7 @@ import {
   kisiGetir,
   kisiGuncelle,
   mesajEkle,
+  mesajGuncelle,
   mesajlariOku,
   PROMPTA_GIDEN_HAFIZA,
   VARSAYILAN_MODEL,
@@ -21,6 +22,7 @@ import {
   type DmKanal,
   type DmKisi,
   type DmMesaj,
+  type HafizaKaynak,
   type KisiKategori,
   type MesajTur,
 } from "@/lib/dmStorage";
@@ -84,29 +86,52 @@ function tlBicim(sayi: number) {
   return `${sayi.toLocaleString("tr-TR")} TL`;
 }
 
+/** Yayında (aktif) olan gönderiler, en yeni önce. */
+export function aktifGonderiler(kampanyalar: DmKampanya[]): DmKampanya[] {
+  return kampanyalar.filter((k) => k.aktif);
+}
+
+/** Aktif bir bağış çağrısı gönderisi var mı? (Kalp/işaret algılama yalnızca o zaman çalışır.) */
+export function bagisGonderisiVar(kampanyalar: DmKampanya[]): boolean {
+  return kampanyalar.some((k) => k.aktif && k.tur === "bagis");
+}
+
 async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
   const [site, hafiza] = await Promise.all([canliSiteVerisi(), hafizaOku()]);
   const parcalar: string[] = [ayar.sistem_talimati];
 
-  if (ayar.aktif_hikaye_konusu.trim()) {
+  const aktifler = aktifGonderiler(b.kampanyalar);
+  if (aktifler.length) {
     parcalar.push(
-      `ŞU AN YAYINDA OLAN HİKAYE / GÖNDERİ: ${ayar.aktif_hikaye_konusu.trim()}\n` +
-        "Biri 'ne yapıyorsunuz', 'hikayedeki çocuk', 'bugün ne var' derse bunu doğal şekilde anlat. Hikayeye gelen yanıtlar bu içerikle ilgilidir."
+      "[AKTİF GÖNDERİLER] — Şu an yayında olan hikaye/gönderilerimiz. Gelen mesajlar, aksi anlaşılmadıkça bunlarla ilgilidir. " +
+        "Buradaki bilgileri sorulduğunda kullan, kendiliğinden hepsini sayıp dökme. Gönderiye özel talimatlar genel kurallardan ÖNCE gelir.\n" +
+        aktifler
+          .map((k) =>
+            [
+              `● (${k.id}) ${k.baslik} — ${k.tur === "bagis" ? "BAĞIŞ ÇAĞRISI" : "bilgi paylaşımı"}`,
+              k.aciklama && `  Instagram açıklaması: ${k.aciklama.slice(0, 1500)}`,
+              k.cocuk_bilgisi && `  İhtiyaç sahibi hakkında bildiklerimiz: ${k.cocuk_bilgisi.slice(0, 2500)}`,
+              k.ozel_talimat && `  BU GÖNDERİYE ÖZEL TALİMAT: ${k.ozel_talimat.slice(0, 1000)}`,
+            ]
+              .filter(Boolean)
+              .join("\n")
+          )
+          .join("\n")
+    );
+  } else {
+    parcalar.push(
+      "[AKTİF GÖNDERİLER]: Şu an tanımlı aktif gönderi yok. Gönderideki çocuk/aile hakkında ayrıntı sorulursa bilgi uydurma."
     );
   }
 
-  if (ayar.hikaye_isaret_modu) {
+  if (ayar.hikaye_isaret_modu && bagisGonderisiVar(b.kampanyalar)) {
     parcalar.push(
-      "HİKAYE İŞARET MODU (AÇIK): Takipçi hikayeye veya DM'e yalnızca kalp (❤️ 🤍 🌸 🙌), emoji ya da 'ben', 'destek', '+' gibi bir işaret bırakırsa, bu 'Hikayedeki çocuğumuz için bağış/destek yapmak istiyorum' demektir. " +
-        `Bu durumda soru sorma, insana devretme; içten ve kısa bir teşekkür et, bağış linkimizi (${BAGIS_LINKI}) ve banka bilgimizi paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`
+      "DESTEK İŞARETİ: Şu an bağış çağrısı yapılan gönderimiz var. Takipçi hikayeye veya DM'e yalnızca kalp (❤️ 🤍 🌸 🙌), emoji ya da 'ben', 'destek', '+' gibi bir işaret bırakırsa bu 'Gönderideki çocuğumuz için bağış/destek yapmak istiyorum' demektir. " +
+        `Soru sorma, insana devretme; içten ve kısa bir teşekkür et, bağış linkimizi (${BAGIS_LINKI}) ve banka bilgimizi paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`
     );
-  }
-
-  const acik = b.kampanyalar.filter((k) => k.durum === "hazirlik");
-  if (acik.length) {
+  } else {
     parcalar.push(
-      "DEVAM EDEN ÇOCUK / YARDIM KAMPANYALARIMIZ:\n" +
-        acik.map((k) => `- (${k.id}) ${k.baslik}: ${k.cocuk_bilgisi}`).join("\n")
+      "KALP / EMOJİ: Takipçi yalnızca kalp veya emoji gönderirse bu bir beğeni ya da teşekkürdür; kısa ve sıcak bir karşılık ver, link veya IBAN gönderme."
     );
   }
 
@@ -160,7 +185,7 @@ async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
   parcalar.push(
     "ÇIKTI BİÇİMİ: Önce kişiye gidecek cevabı yaz. Ardından, kişinin GÖRMEYECEĞİ şu üç etiketi ayrı satırlarda ekle:\n" +
       "[[KATEGORI: bagisci | yardim_isteyen | genel]]  (bağış/destek niyeti → bagisci; yardım/eşya/erzak isteyen → yardim_isteyen)\n" +
-      "[[KAMPANYA: <ilgili kampanya kimliği veya yok>]]\n" +
+      "[[KAMPANYA: <kişinin ilgilendiği / destek olmak istediği gönderinin parantez içindeki kimliği veya yok>]]\n" +
       "[[HAFIZA: kişi hakkında güncellenmiş 1-3 cümlelik özet — adı, ihtiyacı, destek durumu, ona söz verdiklerimiz]]\n" +
       `İnsana devrediyorsan cevap yerine yalnızca ${INSANA_DEVRET} yaz ve yine etiketleri ekle.`
   );
@@ -376,6 +401,7 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
       mid: olay.mid,
       yorum_id: olay.yorum_id,
       gorsel_url: olay.gorsel_url ?? null,
+      ...(ek ? { durum: "insana_devredildi" as const } : {}),
     },
     (k) => ({
       ...(olay.username ? { username: olay.username } : {}),
@@ -406,17 +432,15 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
     if (!(yorum ? tazeAyar.yorum_cevapla_aktif : tazeAyar.aktif)) return { durum: "kapali" };
   }
 
-  const isaret =
-    ayar.hikaye_isaret_modu &&
-    (olay.tur === "hikaye_paylasimi" || isaretMi(olay.metin));
-
   try {
+    const kampanyalar = await kampanyalariOku();
+    // Kalp / işaret yalnızca aktif bir bağış çağrısı varken destek isteği sayılır.
+    const isaret = ayar.hikaye_isaret_modu && bagisGonderisiVar(kampanyalar) && isaretMi(olay.metin);
     const mesajlar = await mesajlariOku(olay.kisi_id);
     // Yorumlar herkese açık tek cevaplık; DM geçmişiyle karıştırılmaz.
     const sohbet = yorum
       ? [{ role: "user" as const, content: `[Gönderiye yorum] ${olay.metin}` }]
       : gecmistenSohbet(mesajlar);
-    const kampanyalar = await kampanyalariOku();
     const yardim: YardimBaglami =
       ayar.yardim_eslestirme_aktif && !yorum
         ? await yardimBaglamiHazirla(
@@ -432,10 +456,8 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
 
     const kampanyaId =
       karar.kategori === "bagisci"
-        ? (karar.kampanya_id ??
-          (kampanyalar.some((k) => k.id === ayar.aktif_kampanya_id && k.durum === "hazirlik")
-            ? ayar.aktif_kampanya_id
-            : null))
+        ? // Model gönderi belirtmediyse en yeni aktif bağış çağrısına yazılır.
+          (karar.kampanya_id ?? kampanyalar.find((k) => k.aktif && k.tur === "bagis")?.id ?? null)
         : karar.kampanya_id;
 
     const kisiYamasi = (k: DmKisi) => ({
@@ -453,6 +475,8 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
     if (kampanyaId && karar.kategori === "bagisci") await kampanyayaBagla(kampanyaId, olay.kisi_id);
 
     if (karar.devret) {
+      // Asistanın cevap veremediği mesaj, mesaj kutusunda işaretli görünür.
+      await mesajGuncelle(olay.kisi_id, gelen.id, { durum: "insana_devredildi" });
       await kisiGuncelle(olay.kisi_id, kisiYamasi);
       return { durum: "insana_devredildi" };
     }
@@ -522,19 +546,36 @@ export async function adminEchoIsle(kisiId: string, metin: string, mid?: string)
     { bot_durduruldu: true, insan_bekliyor: false }
   );
 
-  // Öğrenme: son gelen sorudan sonra yöneticinin yazdığı tüm mesajlar tek cevap olarak.
+  await yoneticiCevabiniOgren(mesajlar, temiz, "instagram_admin", 48);
+}
+
+/**
+ * Yöneticinin cevabını, kişinin son sorusuyla birlikte öğrenen hafızaya yazar.
+ * Son sorudan sonra yönetici art arda birkaç mesaj yazdıysa tek cevap olarak
+ * birleştirilir. `mesajlar`: yeni cevap EKLENMEDEN önceki konuşma.
+ */
+export async function yoneticiCevabiniOgren(
+  mesajlar: DmMesaj[],
+  cevap: string,
+  kaynak: HafizaKaynak,
+  enFazlaSaat: number
+): Promise<boolean> {
   const sonGelenIdx = mesajlar.findLastIndex((m) => m.yon === "gelen" && m.tur !== "tepki" && m.tur !== "ek");
-  if (sonGelenIdx === -1) return;
+  if (sonGelenIdx === -1) return false;
   const soru = mesajlar[sonGelenIdx];
-  if (!soru.mesaj || simdi - Date.parse(soru.tarih) > 48 * 60 * 60 * 1000) return;
+  // Yalnızca kalp/işaretten oluşan mesajlar "soru" olarak öğrenilmez.
+  if (!soru.mesaj || isaretMi(soru.mesaj)) return false;
+  if (Date.now() - Date.parse(soru.tarih) > enFazlaSaat * 60 * 60 * 1000) return false;
   const oncekiCevaplar = mesajlar
     .slice(sonGelenIdx + 1)
-    .filter((m) => m.yon === "admin_giden")
+    .filter((m) => m.yon === "admin_giden" && m.tur === "dm" && m.mesaj)
     .map((m) => m.mesaj);
   try {
-    await hafizayaEkle(soru.mesaj, [...oncekiCevaplar, temiz].join("\n"), "instagram_admin");
+    await hafizayaEkle(soru.mesaj, [...oncekiCevaplar, cevap].join("\n"), kaynak);
+    return true;
   } catch (err) {
     console.error("Yönetici cevabı hafızaya kaydedilemedi:", err);
+    return false;
   }
 }
 

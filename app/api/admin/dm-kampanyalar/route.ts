@@ -10,6 +10,7 @@ import {
   type DmKampanya,
 } from "@/lib/dmStorage";
 
+/** Hikaye / gönderi kayıtları (depolama adı geçmişten ötürü "kampanya"). */
 export async function GET(req: Request) {
   const yetki = await yoneticiDogrula(req);
   if (yetki instanceof NextResponse) return yetki;
@@ -19,10 +20,12 @@ export async function GET(req: Request) {
 /** Panelden düzenlenebilen alanlar. */
 function alanlar(govde: Record<string, unknown>): Partial<DmKampanya> {
   const y: Partial<DmKampanya> = {};
-  if (typeof govde.baslik === "string") y.baslik = govde.baslik;
-  if (typeof govde.cocuk_bilgisi === "string") y.cocuk_bilgisi = govde.cocuk_bilgisi;
-  if (typeof govde.tesekkur_mesaji_sablonu === "string") y.tesekkur_mesaji_sablonu = govde.tesekkur_mesaji_sablonu;
-  if (govde.durum === "hazirlik" || govde.durum === "tamamlandi") y.durum = govde.durum;
+  for (const alan of ["baslik", "aciklama", "cocuk_bilgisi", "ozel_talimat", "tesekkur_mesaji_sablonu"] as const) {
+    const deger = govde[alan];
+    if (typeof deger === "string") y[alan] = deger;
+  }
+  if (govde.tur === "bilgi" || govde.tur === "bagis") y.tur = govde.tur;
+  if (typeof govde.aktif === "boolean") y.aktif = govde.aktif;
   if (Array.isArray(govde.teslimat_gorselleri)) {
     y.teslimat_gorselleri = govde.teslimat_gorselleri.filter(
       (u): u is string => typeof u === "string" && /^https:\/\//.test(u)
@@ -41,12 +44,15 @@ export async function POST(req: Request) {
   try {
     if (govde.islem === "ekle") {
       const baslik = typeof govde.baslik === "string" ? govde.baslik.trim() : "";
-      if (!baslik) return hata("Kampanya başlığı zorunlu.", 400);
+      if (!baslik) return hata("Gönderi başlığı zorunlu.", 400);
       const yeni: DmKampanya = {
         id: yeniKampanyaId(baslik),
         baslik,
+        tur: "bilgi",
+        aktif: true,
+        aciklama: "",
         cocuk_bilgisi: "",
-        durum: "hazirlik",
+        ozel_talimat: "",
         teslimat_gorselleri: [],
         tesekkur_mesaji_sablonu: "",
         bagisci_id_listesi: [],
@@ -55,11 +61,11 @@ export async function POST(req: Request) {
         ...alanlar(govde),
       };
       const kampanyalar = await kampanyalariDegistir((l) => [yeni, ...l]);
-      return NextResponse.json({ kampanyalar });
+      return NextResponse.json({ kampanyalar, eklenen: yeni.id });
     }
 
     const id = kisiIdTemizle(govde.id);
-    if (!id) return hata("Geçersiz kampanya.", 400);
+    if (!id) return hata("Geçersiz gönderi.", 400);
 
     if (govde.islem === "guncelle") {
       const yama = alanlar(govde);
@@ -85,7 +91,7 @@ export async function POST(req: Request) {
     }
     return hata("Bilinmeyen işlem.", 400);
   } catch (err) {
-    console.error("DM kampanya işlemi başarısız:", err);
+    console.error("DM gönderi işlemi başarısız:", err);
     return hata(err instanceof Error ? err.message : "İşlem başarısız.", 500);
   }
 }

@@ -16,10 +16,10 @@ type Model = {
 };
 
 export const ONERILEN: { id: string; ad: string; aciklama: string }[] = [
-  { id: "anthropic/claude-sonnet-5.5", ad: "Claude Sonnet 5.5", aciklama: "En Doğal & İnsansı · Varsayılan" },
-  { id: "anthropic/claude-opus-5.5", ad: "Claude Opus 5.5", aciklama: "En Yüksek Empati & Duygusal Zeka" },
-  { id: "anthropic/claude-fable-5.2", ad: "Claude Fable 5.2", aciklama: "En Üst Amiral Gemisi" },
-  { id: "google/gemini-4-argon", ad: "Gemini 4 Argon", aciklama: "Güçlü Türkçe" },
+  { id: "anthropic/claude-fable-5.2", ad: "Claude Fable 5.2", aciklama: "En yetenekli · Varsayılan" },
+  { id: "anthropic/claude-opus-5.5", ad: "Claude Opus 5.5", aciklama: "Çok güçlü, biraz daha ekonomik" },
+  { id: "anthropic/claude-sonnet-5.5", ad: "Claude Sonnet 5.5", aciklama: "Hızlı ve ekonomik" },
+  { id: "google/gemini-4-argon", ad: "Gemini 4 Argon", aciklama: "Google" },
   { id: "openai/gpt-6.2-sol", ad: "GPT-6.2 Sol", aciklama: "OpenAI" },
 ];
 const ONERILEN_MODELLER = ONERILEN.map((m) => m.id);

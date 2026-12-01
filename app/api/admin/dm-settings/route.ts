@@ -96,12 +96,6 @@ export async function POST(req: Request) {
       yeni.model = govde.model.trim();
     }
     if (govde.gecikme_saniye !== undefined) yeni.gecikme_saniye = Number(govde.gecikme_saniye);
-    if (typeof govde.aktif_hikaye_konusu === "string") {
-      yeni.aktif_hikaye_konusu = govde.aktif_hikaye_konusu.slice(0, 3000);
-    }
-    if (typeof govde.aktif_kampanya_id === "string") {
-      yeni.aktif_kampanya_id = govde.aktif_kampanya_id.trim().slice(0, 64);
-    }
     if (typeof govde.sistem_talimati === "string") yeni.sistem_talimati = govde.sistem_talimati.slice(0, 10000);
     if (typeof govde.instagram_verify_token === "string") {
       yeni.instagram_verify_token = govde.instagram_verify_token.trim().slice(0, 200);

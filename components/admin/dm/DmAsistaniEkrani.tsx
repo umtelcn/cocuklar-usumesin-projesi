@@ -5,10 +5,9 @@ import Link from "next/link";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
-  faChartPie,
   faFlask,
   faGear,
-  faGift,
+  faImages,
   faInbox,
   faRotate,
   faSpinner,
@@ -18,35 +17,32 @@ import { supabase } from "@/lib/supabaseClient";
 import { adminIstek, hataMesaji } from "@/lib/adminApi";
 import { BildirimSaglayici, BUTON, useBildirim } from "@/components/admin/ortak";
 import AdminGiris from "@/components/admin/AdminGiris";
-import OzetSekmesi from "@/components/admin/dm/OzetSekmesi";
-import SohbetlerSekmesi, { type SohbetFiltresi } from "@/components/admin/dm/SohbetlerSekmesi";
-import KampanyalarSekmesi from "@/components/admin/dm/KampanyalarSekmesi";
-import HikayeSekmesi from "@/components/admin/dm/HikayeSekmesi";
+import SohbetlerSekmesi from "@/components/admin/dm/SohbetlerSekmesi";
+import GonderilerSekmesi from "@/components/admin/dm/GonderilerSekmesi";
+import DenemeSekmesi from "@/components/admin/dm/DenemeSekmesi";
 import AyarlarSekmesi from "@/components/admin/dm/AyarlarSekmesi";
-import type { AyarKaydet, Ayarlar, Hafiza, Kampanya, Kisi } from "@/components/admin/dm/tipler";
+import type { AyarKaydet, Ayarlar, Gonderi, Hafiza, Kisi } from "@/components/admin/dm/tipler";
 
-export type Sekme = "ozet" | "mesajlar" | "kampanyalar" | "hikaye" | "ayarlar";
+export type Sekme = "mesajlar" | "gonderiler" | "deneme" | "ayarlar";
 
 const SEKMELER: { id: Sekme; etiket: string; kisa: string; aciklama: string; ikon: IconDefinition }[] = [
-  { id: "ozet", etiket: "Özet", kisa: "Özet", aciklama: "Durum ve aç/kapa", ikon: faChartPie },
-  { id: "mesajlar", etiket: "Mesajlar", kisa: "Mesajlar", aciklama: "Tüm konuşmalar", ikon: faInbox },
-  { id: "kampanyalar", etiket: "Kampanyalar", kisa: "Kampanya", aciklama: "Çocuklar ve teşekkürler", ikon: faGift },
-  { id: "hikaye", etiket: "Hikaye & Test", kisa: "Test", aciklama: "Yayındaki hikaye, deneme", ikon: faFlask },
-  { id: "ayarlar", etiket: "Ayarlar", kisa: "Ayarlar", aciklama: "Yapay zeka, bağlantılar", ikon: faGear },
+  { id: "mesajlar", etiket: "Mesaj Kutusu", kisa: "Mesajlar", aciklama: "Tüm konuşmalar", ikon: faInbox },
+  { id: "gonderiler", etiket: "Hikaye / Gönderiler", kisa: "Gönderiler", aciklama: "Aktif-pasif, teşekkür gönder", ikon: faImages },
+  { id: "deneme", etiket: "Asistanı Dene", kisa: "Dene", aciklama: "Cevapları önceden görün", ikon: faFlask },
+  { id: "ayarlar", etiket: "Ayarlar", kisa: "Ayarlar", aciklama: "Kurallar, hafıza, bağlantılar", ikon: faGear },
 ];
 
-type Veri = { ayarlar: Ayarlar; hafiza: Hafiza[]; kampanyalar: Kampanya[]; kisiler: Kisi[] };
+type Veri = { ayarlar: Ayarlar; hafiza: Hafiza[]; kampanyalar: Gonderi[]; kisiler: Kisi[] };
 
 /** Kök düzenin dar sütununun üstünde açılan tam ekran DM Asistanı uygulaması. */
 function Uygulama() {
   const bildir = useBildirim();
   const [ayar, setAyar] = useState<Ayarlar | null>(null);
-  const [kampanyalar, setKampanyalar] = useState<Kampanya[]>([]);
+  const [kampanyalar, setKampanyalar] = useState<Gonderi[]>([]);
   const [kisiler, setKisiler] = useState<Kisi[]>([]);
   const [hafiza, setHafiza] = useState<Hafiza[]>([]);
   const [hata, setHata] = useState<string | null>(null);
-  const [sekme, setSekme] = useState<Sekme>("ozet");
-  const [mesajFiltresi, setMesajFiltresi] = useState<SohbetFiltresi>("tumu");
+  const [sekme, setSekme] = useState<Sekme>("mesajlar");
   const [sohbetAcik, setSohbetAcik] = useState(false);
   const [salterMesgul, setSalterMesgul] = useState(false);
   const [yenileme, setYenileme] = useState(0);
@@ -77,7 +73,7 @@ function Uygulama() {
   }, [yenileme]);
 
   const kampanyalariYenile = useCallback(() => {
-    adminIstek<{ kampanyalar: Kampanya[] }>("dm-kampanyalar").then(
+    adminIstek<{ kampanyalar: Gonderi[] }>("dm-kampanyalar").then(
       (v) => setKampanyalar(v.kampanyalar),
       () => {}
     );
@@ -117,8 +113,7 @@ function Uygulama() {
     setSalterMesgul(false);
   };
 
-  const sekmeAc = (yeni: Sekme, filtre?: SohbetFiltresi) => {
-    if (filtre) setMesajFiltresi(filtre);
+  const sekmeAc = (yeni: Sekme) => {
     setSekme(yeni);
     if (yeni !== "mesajlar") setSohbetAcik(false);
   };
@@ -142,28 +137,21 @@ function Uygulama() {
   } else if (sekme === "mesajlar") {
     icerik = (
       <SohbetlerSekmesi
-        key={mesajFiltresi}
-        baslangicFiltresi={mesajFiltresi}
         kisiler={kisiler}
         setKisiler={setKisiler}
         kampanyalar={kampanyalar}
+        asistanAcik={ayar.aktif}
         hafizayaKaydet={hafizayaKaydet}
+        hafizaGuncelle={setHafiza}
         kampanyalariYenile={kampanyalariYenile}
         sohbetAcikDegisti={setSohbetAcik}
       />
     );
   } else {
     icerik = (
-      <div className={`mx-auto w-full min-w-0 p-4 pb-8 sm:p-6 ${sekme === "kampanyalar" ? "max-w-5xl" : "max-w-3xl"}`}>
-        {sekme === "ozet" && (
-          <OzetSekmesi ayar={ayar} kisiler={kisiler} kampanyalar={kampanyalar} hafizaSayisi={hafiza.length} ayarKaydet={ayarKaydet} sekmeAc={sekmeAc} />
-        )}
-        {sekme === "kampanyalar" && (
-          <KampanyalarSekmesi kampanyalar={kampanyalar} setKampanyalar={setKampanyalar} kisiler={kisiler} ayar={ayar} ayarKaydet={ayarKaydet} />
-        )}
-        {sekme === "hikaye" && (
-          <HikayeSekmesi key={surum} ayar={ayar} kampanyalar={kampanyalar} ayarKaydet={ayarKaydet} hafizayaKaydet={hafizayaKaydet} sekmeAc={sekmeAc} />
-        )}
+      <div className="mx-auto w-full min-w-0 max-w-3xl p-4 pb-8 sm:p-6">
+        {sekme === "gonderiler" && <GonderilerSekmesi gonderiler={kampanyalar} setGonderiler={setKampanyalar} kisiler={kisiler} />}
+        {sekme === "deneme" && <DenemeSekmesi gonderiler={kampanyalar} hafizayaKaydet={hafizayaKaydet} />}
         {sekme === "ayarlar" && (
           <AyarlarSekmesi key={surum} ayar={ayar} setAyar={setAyar} ayarKaydet={ayarKaydet} hafiza={hafiza} setHafiza={setHafiza} hafizayaKaydet={hafizayaKaydet} />
         )}
@@ -185,7 +173,7 @@ function Uygulama() {
           <h1 className="truncate text-base font-bold leading-tight text-gray-900">
             DM Asistanı <span className="font-normal text-gray-400 lg:hidden">· {aktifSekme.etiket}</span>
           </h1>
-          <p className="hidden truncate text-xs text-gray-500 sm:block">Instagram mesajlarına yapay zeka ile cevap</p>
+          <p className="hidden truncate text-xs text-gray-500 sm:block">Instagram DM ve yorumlarına yapay zeka ile cevap</p>
         </div>
         <button type="button" onClick={yenile} aria-label="Verileri yenile" className="ui-focus hidden h-9 w-9 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100 sm:flex">
           <FontAwesomeIcon icon={faRotate} />
@@ -239,7 +227,7 @@ function Uygulama() {
       </div>
 
       {/* Mobil alt menü (sohbet açıkken gizlenir) */}
-      <nav aria-label="DM Asistanı bölümleri" className={`shrink-0 grid-cols-5 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden ${sohbetAcik && sekme === "mesajlar" ? "hidden" : "grid"}`}>
+      <nav aria-label="DM Asistanı bölümleri" className={`shrink-0 grid-cols-4 border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden ${sohbetAcik && sekme === "mesajlar" ? "hidden" : "grid"}`}>
         {SEKMELER.map((s) => {
           const secili = s.id === sekme;
           return (

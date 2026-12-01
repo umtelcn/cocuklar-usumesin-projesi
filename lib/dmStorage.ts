@@ -27,7 +27,7 @@ const KISI_MESAJ_SINIRI = 400;
 /** Sistem promptuna eklenecek en yeni hafıza örneği sayısı. */
 export const PROMPTA_GIDEN_HAFIZA = 40;
 /** Kayıtlı ayarların şema sürümü; eski kayıtlar okunurken otomatik yükseltilir. */
-const AYAR_SURUMU = 4;
+const AYAR_SURUMU = 5;
 
 /* ------------------------------------------------------------------ */
 /* Tipler                                                              */
@@ -41,14 +41,10 @@ export type DmAyarlar = {
   yorum_cevapla_aktif: boolean;
   model: string;
   gecikme_saniye: number;
-  /** O an yayında olan hikaye / gönderi açıklaması. */
-  aktif_hikaye_konusu: string;
-  /** Kalp / emoji / "ben", "+" gibi işaretleri bağış isteği olarak algıla. */
+  /** Aktif bir bağış gönderisi varken kalp / emoji / "ben", "+" işaretlerini bağış isteği say. */
   hikaye_isaret_modu: boolean;
   /** Elden yardım isteyene, şehrindeki yardım başvurularını (ad/telefon) paylaş. */
   yardim_eslestirme_aktif: boolean;
-  /** Bağış niyeti gösterenlerin otomatik ekleneceği kampanya. */
-  aktif_kampanya_id: string;
   sistem_talimati: string;
   openrouter_api_key: string;
   instagram_access_token: string;
@@ -59,13 +55,24 @@ export type DmAyarlar = {
   manychat_gizli_anahtar: string;
 };
 
-export type KampanyaDurum = "hazirlik" | "tamamlandi";
+/** "bilgi": yalnızca paylaşım; "bagis": bağış çağrısı (kalp/işaret = destek isteği). */
+export type GonderiTuru = "bilgi" | "bagis";
 
+/**
+ * Hikaye / gönderi kaydı. (Depolama adı geçmişten ötürü "kampanya".)
+ * Aktif gönderiler, pasif yapılana kadar gelen mesajların bağlamıdır.
+ */
 export type DmKampanya = {
   id: string;
   baslik: string;
+  tur: GonderiTuru;
+  aktif: boolean;
+  /** Gönderinin Instagram açıklaması (takipçinin gördüğü metin). */
+  aciklama: string;
+  /** İhtiyaç sahipleri hakkında asistanın bildiği ayrıntılar. */
   cocuk_bilgisi: string;
-  durum: KampanyaDurum;
+  /** Bu gönderiye özel istemler (ör. "adresini paylaşma"). */
+  ozel_talimat: string;
   teslimat_gorselleri: string[];
   tesekkur_mesaji_sablonu: string;
   bagisci_id_listesi: string[];
@@ -139,11 +146,12 @@ export type DmHafiza = {
 /* Varsayılanlar                                                       */
 /* ------------------------------------------------------------------ */
 
-export const VARSAYILAN_MODEL = "anthropic/claude-sonnet-5.5";
+export const VARSAYILAN_MODEL = "anthropic/claude-fable-5.2";
+const V4_VARSAYILAN_MODEL = "anthropic/claude-sonnet-5.5";
 export const MODEL_SECENEKLERI = [
-  "anthropic/claude-sonnet-5.5",
-  "anthropic/claude-opus-5.5",
   "anthropic/claude-fable-5.2",
+  "anthropic/claude-opus-5.5",
+  "anthropic/claude-sonnet-5.5",
   "google/gemini-4-argon",
   "openai/gpt-6.2-sol",
 ] as const;
@@ -183,7 +191,8 @@ const KURAL_ELDEN_YARDIM =
 const KURAL_IBAN_V4 = `IBAN: Kullanıcı web sitesinde bağış yapamadığını veya hata aldığını söylerse ya da IBAN isterse asla 'yoğunluk var' diye geçiştirme; banka bilgimizi aynen şöyle paylaş:\nAlıcı: ${IBAN_ALICI}\nZiraat Bankası TL IBAN: ${IBAN}`;
 const ELDEN_YARDIM_ISARETI = "ELDEN YARDIM / 2. EL EŞYA";
 
-const VARSAYILAN_TALIMAT = [
+/** v4 varsayılan talimatı (yükseltmede tanımak için). */
+const V4_VARSAYILAN_TALIMAT = [
   "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabının yöneticisisin. Asla yapay zeka veya bot olduğunu söyleme; gerçek bir insan gibi sıcak, samimi ve kısa (en fazla 1-3 cümle) cevap ver.",
   "KURALLAR:",
   `1. ${KURAL_HITAP} Resmi ve robotik kalıplar ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') da kullanma; 'Allah razı olsun 🌸', 'Çok geçmiş olsun 😔', 'Gönlünüze sağlık 🤍' gibi doğal ve içten konuş.`,
@@ -197,17 +206,48 @@ const VARSAYILAN_TALIMAT = [
   `9. ${KURAL_TEKRAR_YOK}`,
 ].join("\n");
 
+const V4_DEVRET_KURALI =
+  "Mesaj karmaşıksa, dekont gönderiyorsa, tepkiliyse veya emin değilsen SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma.";
+const KURAL_DEVRET =
+  "BİLMEDİĞİN DURUMLAR: Hemen her mesaja bir dernek görevlisi gibi cevap verebilmelisin. Yalnızca cevabı gerçekten bilmiyorsan (bilgi sende yok ve uydurman gerekecekse), ödeme/dekont sorunu varsa ya da ciddi bir şikâyet veya hukuki konu söz konusuysa SADECE '[INSANA_DEVRET]' yaz, başka hiçbir şey yazma. Asla bilgi uydurma.";
+const KURAL_GONDERI =
+  "GÖNDERİ SORULARI: Takipçi paylaştığımız gönderi veya hikayedeki çocuk/aile hakkında soru sorarsa (kaç yaşında, hangi şehirde, kim bakıyor, neye ihtiyacı var) [AKTİF GÖNDERİLER] bölümündeki bilgilerle kısa ve doğal cevap ver. Bilgi orada yoksa uydurma; '[INSANA_DEVRET]' yaz. Hangi gönderiden bahsedildiği belli değilse nazikçe sor.";
+const KURAL_GIZLILIK =
+  "GİZLİLİK: Çocukların ve ailelerin güvenliği için açık adres, okul, telefon veya soyadı gibi kişisel bilgileri ASLA paylaşma (gönderiye özel talimat açıkça izin vermedikçe). Adres soranlara: 'Ailemizin güvenliği için adres paylaşamıyoruz 🤍 Yardımınızı derneğimiz aracılığıyla güvenle ulaştırabiliriz.' de. Aileyi ziyaret etmek veya bizzat ulaştırmak isteyenlere de aynı şekilde derneğimiz üzerinden ulaştırabileceğimizi söyle.";
+const KURAL_UYARI =
+  "UYARI VE ELEŞTİRİLER: 'Çocukların yüzünü kapatın / mozaikleyin' gibi uyarılara savunmaya geçmeden teşekkür et: 'Hassasiyetiniz için teşekkür ederiz 🤍 Çocuklarımızın mahremiyetine özen gösteriyoruz, uyarınızı ekibimize ilettik.' de. Hakaret veya ağır suçlama varsa '[INSANA_DEVRET]' yaz.";
+const KURAL_TESEKKUR =
+  "TEŞEKKÜR, DUA VE KUTLAMA: 'Allah razı olsun', 'tebrikler', 'ellerinize sağlık', 'iyi ki varsınız' gibi mesajlara kısa ve içten karşılık ver ('Çok teşekkür ederiz, dualarınız bizim için çok kıymetli 🤍'); bu mesajlara link veya IBAN ekleme.";
+
+const VARSAYILAN_TALIMAT = [
+  "Sen 'Çocuklar Üşümesin Yardımlaşma ve Dayanışma Derneği' (@cocuklar_usumes) Instagram hesabını yöneten dernek görevlisisin. Asla yapay zeka veya bot olduğunu söyleme; gerçek bir insan gibi sıcak, samimi ve kısa (en fazla 1-3 cümle) cevap ver.",
+  "KURALLAR:",
+  `1. ${KURAL_HITAP} Resmi ve robotik kalıplar ('Size nasıl yardımcı olabilirim', 'Anlayışınız için teşekkürler') da kullanma; 'Allah razı olsun 🌸', 'Çok geçmiş olsun 😔', 'Gönlünüze sağlık 🤍' gibi doğal ve içten konuş.`,
+  `2. ${KURAL_SELAM}`,
+  `3. ${KURAL_GONDERI}`,
+  `4. ${KURAL_GIZLILIK}`,
+  "5. BAĞIŞ / DESTEK SORANLARA: 'Allah razı olsun güzel kalbinizden 🤍 Profilimizdeki linkten (cocuklarusumesindestek.com) çalışmalarımızı görebilir ve güvenle destek olabilirsiniz 🌸' de.",
+  `6. ${KURAL_BAGIS_YAPAN}`,
+  `7. ${KURAL_IBAN_V4}`,
+  "8. YARDIM / ERZAK İSTEYENLERE: 'Çok geçmiş olsun 😔 Mesajlar burada yoğunluktan kaybolabiliyor; profilimizdeki siteden (cocuklarusumesindestek.com) Yardım Talebi formunu doldurursanız ekibimiz sırayla dönüş yapıyor 🤍' de.",
+  `9. ${KURAL_ELDEN_YARDIM}\n- Derneğe kargo ile eşya gönderilmesini kabul etmiyoruz; çocuklara bedenlerine göre sıfır alıp ulaştırıyoruz.`,
+  `10. ${KURAL_UYARI}`,
+  `11. ${KURAL_TESEKKUR}`,
+  `12. ${KURAL_DEVRET}`,
+  `13. ${KURAL_TEKRAR_YOK}`,
+].join("\n");
+
+/** v4'teki varsayılan hikaye metni (özelleştirilmediyse gönderiye taşınmaz). */
+const V4_VARSAYILAN_HIKAYE = "Yırtık Galatasaray formalı çocuğumuz ve hasta dedesi için yatak isteyen kızımız";
+
 export const VARSAYILAN_AYARLAR: DmAyarlar = {
   surum: AYAR_SURUMU,
   aktif: true,
   yorum_cevapla_aktif: false,
   model: VARSAYILAN_MODEL,
   gecikme_saniye: 8,
-  aktif_hikaye_konusu:
-    "Yırtık Galatasaray formalı çocuğumuz ve hasta dedesi için yatak isteyen kızımız",
   hikaye_isaret_modu: true,
   yardim_eslestirme_aktif: true,
-  aktif_kampanya_id: "kmp-galatasaray-formali",
   sistem_talimati: VARSAYILAN_TALIMAT,
   openrouter_api_key: "",
   instagram_access_token: "",
@@ -219,7 +259,10 @@ export const VARSAYILAN_AYARLAR: DmAyarlar = {
 function baslangicKampanyalari(): DmKampanya[] {
   const simdi = new Date().toISOString();
   const temel = {
-    durum: "hazirlik" as const,
+    tur: "bagis" as const,
+    aktif: true,
+    aciklama: "",
+    ozel_talimat: "",
     teslimat_gorselleri: [],
     bagisci_id_listesi: [],
     tesekkur_gonderilenler: [],
@@ -375,7 +418,7 @@ const metinDizisi = (d: unknown, sinir = 500) =>
 /* Ayarlar                                                             */
 /* ------------------------------------------------------------------ */
 
-type HamAyar = Partial<DmAyarlar> & { guncel_durum?: string };
+type HamAyar = Partial<DmAyarlar> & { guncel_durum?: string; aktif_hikaye_konusu?: string; aktif_kampanya_id?: string };
 
 function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
   const a = { ...VARSAYILAN_AYARLAR, ...(ham ?? {}) };
@@ -386,10 +429,8 @@ function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
     yorum_cevapla_aktif: Boolean(a.yorum_cevapla_aktif),
     model: String(a.model ?? "").trim() || VARSAYILAN_MODEL,
     gecikme_saniye: Number.isFinite(gecikme) ? Math.min(Math.max(Math.round(gecikme), 0), 60) : 8,
-    aktif_hikaye_konusu: String(a.aktif_hikaye_konusu ?? ""),
     hikaye_isaret_modu: a.hikaye_isaret_modu !== false,
     yardim_eslestirme_aktif: a.yardim_eslestirme_aktif !== false,
-    aktif_kampanya_id: String(a.aktif_kampanya_id ?? ""),
     sistem_talimati: String(a.sistem_talimati ?? ""),
     openrouter_api_key: String(a.openrouter_api_key ?? ""),
     instagram_access_token: String(a.instagram_access_token ?? ""),
@@ -403,6 +444,8 @@ function ayarlariNormallestir(ham: HamAyar | null): DmAyarlar {
  * Eski kayıtları yükseltir:
  * - v1: eski varsayılan modeli Claude Sonnet 5.5'e taşır, tekrar-etmeme ve IBAN kurallarını ekler.
  * - v3: hitap/selam/bağış yapan/elden yardım kuralları, boşluksuz IBAN (bkz. talimatiV4eYukselt).
+ * - v4: varsayılan model Claude Fable 5.2; gönderi soruları, gizlilik, uyarı, teşekkür kuralları;
+ *       "aktif hikaye" metni ve "aktif kampanya" seçimi gönderilere taşınır (bkz. ayarlariOku).
  * - v2: `guncel_durum` alanı `aktif_hikaye_konusu`'na taşınır; yeni alanlar varsayılanla gelir.
  */
 function surumYukselt(ham: HamAyar): HamAyar {
@@ -428,12 +471,16 @@ function surumYukselt(ham: HamAyar): HamAyar {
   if (surum < 3) {
     const eski = typeof yeni.guncel_durum === "string" ? yeni.guncel_durum.trim() : "";
     if (!yeni.aktif_hikaye_konusu) {
-      yeni.aktif_hikaye_konusu = eski || VARSAYILAN_AYARLAR.aktif_hikaye_konusu;
+      yeni.aktif_hikaye_konusu = eski;
     }
     delete yeni.guncel_durum;
   }
   if (surum < 4 && typeof yeni.sistem_talimati === "string") {
     yeni.sistem_talimati = talimatiV4eYukselt(yeni.sistem_talimati);
+  }
+  if (surum < 5) {
+    if (!yeni.model || yeni.model === V4_VARSAYILAN_MODEL) yeni.model = VARSAYILAN_MODEL;
+    if (typeof yeni.sistem_talimati === "string") yeni.sistem_talimati = talimatiV5eYukselt(yeni.sistem_talimati);
   }
   yeni.surum = AYAR_SURUMU;
   return yeni;
@@ -467,6 +514,61 @@ function talimatiV4eYukselt(talimat: string): string {
   return t;
 }
 
+/** v4 talimatını yeni kurallara taşır (özelleştirmeler korunur, eksik kurallar sona eklenir). */
+function talimatiV5eYukselt(talimat: string): string {
+  if (!talimat.trim() || sade(talimat) === sade(V4_VARSAYILAN_TALIMAT)) return VARSAYILAN_TALIMAT;
+  let t = talimat.replace(V4_DEVRET_KURALI, KURAL_DEVRET);
+  const ekler: string[] = [];
+  if (!t.includes("GÖNDERİ SORULARI:")) ekler.push(KURAL_GONDERI);
+  if (!t.includes("GİZLİLİK:")) ekler.push(KURAL_GIZLILIK);
+  if (!t.includes("UYARI VE ELEŞTİRİLER:")) ekler.push(KURAL_UYARI);
+  if (!t.includes("TEŞEKKÜR, DUA VE KUTLAMA:")) ekler.push(KURAL_TESEKKUR);
+  if (!t.includes("BİLMEDİĞİN DURUMLAR:")) ekler.push(KURAL_DEVRET);
+  const sonNumara = Math.max(0, ...[...t.matchAll(/^(\d+)\./gm)].map((m) => Number(m[1])));
+  ekler.forEach((kural, i) => {
+    t += `\n${sonNumara + i + 1}. ${kural}`;
+  });
+  return t;
+}
+
+/**
+ * v4 → v5: ayarlardaki "aktif hikaye" metni ve "aktif kampanya" seçimi
+ * gönderi kayıtlarına taşınır. Hata olursa yükseltme yine tamamlanır.
+ */
+async function hikayeyiGonderiyeTasi(ham: HamAyar) {
+  const metin = typeof ham.aktif_hikaye_konusu === "string" ? ham.aktif_hikaye_konusu.trim() : "";
+  const aktifId = typeof ham.aktif_kampanya_id === "string" ? ham.aktif_kampanya_id : "";
+  const ozelMetin = metin && sade(metin) !== sade(V4_VARSAYILAN_HIKAYE);
+  if (!ozelMetin && !aktifId) return;
+  await kampanyalariDegistir((liste) => {
+    const hedef = liste.find((k) => k.id === aktifId);
+    if (hedef) {
+      // Seçili kampanya en üste alınır; özel hikaye metni açıklamasına eklenir.
+      const guncel = { ...hedef, aktif: true, aciklama: ozelMetin && !hedef.aciklama ? metin : hedef.aciklama };
+      return [guncel, ...liste.filter((k) => k.id !== aktifId)];
+    }
+    // Eşzamanlı iki istek aynı hikayeyi iki kez eklemesin.
+    if (!ozelMetin || liste.some((k) => k.aciklama === metin)) return liste;
+    return [
+      {
+        id: yeniKampanyaId("yayindaki-hikaye"),
+        baslik: "Yayındaki hikaye",
+        tur: "bagis" as const,
+        aktif: true,
+        aciklama: metin,
+        cocuk_bilgisi: "",
+        ozel_talimat: "",
+        teslimat_gorselleri: [],
+        tesekkur_mesaji_sablonu: "",
+        bagisci_id_listesi: [],
+        tesekkur_gonderilenler: [],
+        created_at: new Date().toISOString(),
+      },
+      ...liste,
+    ];
+  });
+}
+
 /** Kayıtlı ayarları okur; hiç kayıt yoksa varsayılanları döner (hata fırlatmaz). */
 export async function ayarlariOku(): Promise<DmAyarlar> {
   try {
@@ -474,6 +576,9 @@ export async function ayarlariOku(): Promise<DmAyarlar> {
     const ham = await jsonOku<HamAyar>(admin, AYAR_YOLU);
     if (ham && (ham.surum ?? 1) < AYAR_SURUMU) {
       const yukseltilmis = ayarlariNormallestir(surumYukselt(ham));
+      if ((ham.surum ?? 1) < 5) {
+        await hikayeyiGonderiyeTasi(ham).catch((err) => console.error("Hikaye bilgisi gönderilere taşınamadı:", err));
+      }
       await jsonYaz(admin, AYAR_YOLU, yukseltilmis).catch((err) =>
         console.error("DM ayarları yükseltilemedi:", err)
       );
@@ -508,14 +613,18 @@ export function etkinAnahtarlar(ayar: DmAyarlar) {
 /* Kampanyalar                                                         */
 /* ------------------------------------------------------------------ */
 
-function kampanyaNormallestir(k: Partial<DmKampanya>): DmKampanya | null {
+function kampanyaNormallestir(k: Partial<DmKampanya> & { durum?: string }): DmKampanya | null {
   const id = kisiIdTemizle(k.id);
   if (!id) return null;
   return {
     id,
-    baslik: temizMetin(k.baslik, 200) || "Adsız kampanya",
-    cocuk_bilgisi: temizMetin(k.cocuk_bilgisi, 3000),
-    durum: k.durum === "tamamlandi" ? "tamamlandi" : "hazirlik",
+    baslik: temizMetin(k.baslik, 200) || "Adsız gönderi",
+    // Eski kayıtlar (tur/aktif yok): hepsi bağış kampanyasıydı; "tamamlandı" olanlar pasif sayılır.
+    tur: k.tur === "bilgi" ? "bilgi" : "bagis",
+    aktif: typeof k.aktif === "boolean" ? k.aktif : k.durum !== "tamamlandi",
+    aciklama: temizMetin(k.aciklama, 5000),
+    cocuk_bilgisi: temizMetin(k.cocuk_bilgisi, 5000),
+    ozel_talimat: temizMetin(k.ozel_talimat, 3000),
     teslimat_gorselleri: metinDizisi(k.teslimat_gorselleri, 10).filter((u) => /^https:\/\//.test(u)),
     tesekkur_mesaji_sablonu: temizMetin(k.tesekkur_mesaji_sablonu, 2000),
     bagisci_id_listesi: metinDizisi(k.bagisci_id_listesi, 5000),

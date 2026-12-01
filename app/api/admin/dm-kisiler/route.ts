@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { govdeOku, hata, yoneticiDogrula } from "@/lib/server/adminYetki";
 import {
   ayarlariOku,
+  hafizaOku,
   kampanyadanBagisciCikar,
   kampanyayaBagisciEkle,
   kisiGetir,
@@ -14,6 +15,7 @@ import {
   type KisiKategori,
 } from "@/lib/dmStorage";
 import { metinGonder } from "@/lib/dmGonderim";
+import { yoneticiCevabiniOgren } from "@/lib/dmBeyin";
 
 export const maxDuration = 60;
 
@@ -82,14 +84,18 @@ export async function POST(req: Request) {
         if (!metin) return hata("Mesaj boş olamaz.", 400);
         const kisi = await kisiGetir(id);
         if (!kisi) return hata("Kişi bulunamadı.", 404);
-        const mid = await metinGonder(await ayarlariOku(), kisi.kanal, id, metin);
-        // Yönetici devraldı: bu kişi için bot susar (spec: admin yazarsa bot durur).
+        const onceki = await mesajlariOku(id);
+        const mid = await metinGonder(await ayarlariOku(), kisi.kanal, id, metin, { yoneticiGonderimi: true });
+        // Cevap takipçiye gitti: "sizi bekliyor" işareti kalkar. Bot açık kalır;
+        // kişi bazında durdurmak için sohbetin üstündeki Bot düğmesi kullanılır.
         const [mesaj] = await mesajEkle(
           id,
           { yon: "admin_giden", mesaj: metin, tur: "dm", mid, durum: "gonderildi", not: "Panelden gönderildi" },
-          { bot_durduruldu: true, insan_bekliyor: false }
+          { insan_bekliyor: false }
         );
-        return NextResponse.json({ mesaj, kisi: await kisiGetir(id) });
+        // İstenirse asistan bu cevabı, kişinin son sorusuyla birlikte öğrenir.
+        const ogrenildi = govde.ogren === true ? await yoneticiCevabiniOgren(onceki, metin, "panel_ogreti", 24 * 30) : false;
+        return NextResponse.json({ mesaj, kisi: await kisiGetir(id), ogrenildi, hafiza: ogrenildi ? await hafizaOku() : undefined });
       }
       case "sil": {
         await kisiSil(id);

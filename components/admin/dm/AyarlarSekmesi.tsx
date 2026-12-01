@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCopy, faFloppyDisk, faPlus, faRotate, faSpinner, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { adminIstek, hataMesaji } from "@/lib/adminApi";
-import { ALAN_SINIFI, BUTON, ETIKET_SINIFI, METIN_ALANI_SINIFI, tarihBicimle, useBildirim } from "@/components/admin/ortak";
+import { ALAN_SINIFI, BUTON, Dugme, ETIKET_SINIFI, METIN_ALANI_SINIFI, tarihBicimle, useBildirim } from "@/components/admin/ortak";
 import { ModelSecici } from "@/components/admin/dm/parcalar";
 import type { AyarKaydet, Ayarlar, Hafiza } from "@/components/admin/dm/tipler";
 
@@ -25,17 +25,30 @@ veya elle JSON:
 const BOS_ANAHTARLAR = { openrouter_api_key: "", instagram_access_token: "", manychat_api_key: "" };
 type AnahtarAlani = keyof typeof BOS_ANAHTARLAR;
 
-type Bolum = "yapay_zeka" | "hafiza" | "baglantilar";
+type Bolum = "genel" | "yapay_zeka" | "hafiza" | "baglantilar";
 const BOLUMLER: { id: Bolum; etiket: string }[] = [
+  { id: "genel", etiket: "Genel" },
   { id: "yapay_zeka", etiket: "Yapay zeka" },
   { id: "hafiza", etiket: "Öğrenilenler" },
   { id: "baglantilar", etiket: "Bağlantılar" },
 ];
 
 const KAYNAK_ROZETI: Record<Hafiza["kaynak"], { etiket: string; sinif: string }> = {
-  instagram_admin: { etiket: "Sizin Instagram cevabınız", sinif: "bg-violet-50 text-violet-700 border-violet-100" },
-  panel_ogreti: { etiket: "Elle öğretildi", sinif: "bg-sky-50 text-sky-700 border-sky-100" },
+  instagram_admin: { etiket: "Instagram'dan verdiğiniz cevap", sinif: "bg-violet-50 text-violet-700 border-violet-100" },
+  panel_ogreti: { etiket: "Sizin öğrettiğiniz", sinif: "bg-sky-50 text-sky-700 border-sky-100" },
 };
+
+function SalterSatiri({ baslik, aciklama, acik, degistir }: { baslik: string; aciklama: string; acik: boolean; degistir: (v: boolean) => void }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-gray-800">{baslik}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-gray-500">{aciklama}</p>
+      </div>
+      <Dugme acik={acik} degistir={degistir} etiket={baslik} />
+    </div>
+  );
+}
 
 function KopyaAlani({ etiket, deger }: { etiket: string; deger: string }) {
   const bildir = useBildirim();
@@ -84,7 +97,7 @@ export default function AyarlarSekmesi({
   const [yeniCevap, setYeniCevap] = useState("");
   const [hafizaEkleniyor, setHafizaEkleniyor] = useState(false);
   const [hafizaArama, setHafizaArama] = useState("");
-  const [bolum, setBolum] = useState<Bolum>("yapay_zeka");
+  const [bolum, setBolum] = useState<Bolum>("genel");
 
   const guncelle = <K extends keyof Ayarlar>(alan: K, deger: Ayarlar[K]) => setTaslak((a) => ({ ...a, [alan]: deger }));
 
@@ -176,7 +189,7 @@ export default function AyarlarSekmesi({
 
   return (
     <div className="min-w-0 space-y-4">
-      <div role="tablist" aria-label="Ayar bölümleri" className="grid grid-cols-3 gap-1 rounded-xl bg-gray-200/70 p-1">
+      <div role="tablist" aria-label="Ayar bölümleri" className="grid grid-cols-4 gap-1 rounded-xl bg-gray-200/70 p-1">
         {BOLUMLER.map((b) => (
           <button
             key={b.id}
@@ -184,12 +197,47 @@ export default function AyarlarSekmesi({
             role="tab"
             aria-selected={bolum === b.id}
             onClick={() => setBolum(b.id)}
-            className={`ui-focus rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:text-sm ${bolum === b.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+            className={`ui-focus rounded-lg px-1 py-2 text-[11px] font-semibold transition-colors sm:text-sm ${bolum === b.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
           >
             {b.etiket}
           </button>
         ))}
       </div>
+
+      {bolum === "genel" && (
+        <section className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
+          <div>
+            <h2 className="text-sm font-bold text-gray-900">Asistan neye, nasıl cevap versin?</h2>
+            <p className="text-xs text-gray-500">Değişiklikler anında geçerli olur.</p>
+          </div>
+          <div className="divide-y divide-gray-100">
+            <SalterSatiri
+              baslik="DM ve hikaye yanıtlarına cevap ver"
+              aciklama="Ana düğme. Kapalıyken mesajlar yine kaydedilir ama kimseye otomatik cevap gitmez. Kişi bazında durdurmak için Mesaj Kutusu'nda sohbetin üstündeki Bot düğmesini kullanın."
+              acik={ayar.aktif}
+              degistir={(v) => void ayarKaydet({ aktif: v }, v ? "Asistan başlatıldı." : "Asistan durduruldu.")}
+            />
+            <SalterSatiri
+              baslik="Gönderi yorumlarına cevap ver"
+              aciklama="Yorumlara kısa ve herkese açık bir cevap yazılır. Yorumda IBAN veya kişisel bilgi paylaşılmaz; ayrıntı için DM'e yönlendirilir."
+              acik={ayar.yorum_cevapla_aktif}
+              degistir={(v) => void ayarKaydet({ yorum_cevapla_aktif: v }, v ? "Yorum cevapları açıldı." : "Yorum cevapları kapatıldı.")}
+            />
+            <SalterSatiri
+              baslik="Kalp ve işaretleri bağış isteği say"
+              aciklama={'Yalnızca aktif bir "Bağış çağrısı" gönderiniz varken çalışır: takipçi ❤️, 🙌, "ben" veya "+" yazarsa teşekkür edilip bağış linki ve IBAN gönderilir. Çağrı yokken kalp, sıradan bir beğeni sayılır.'}
+              acik={ayar.hikaye_isaret_modu}
+              degistir={(v) => void ayarKaydet({ hikaye_isaret_modu: v }, v ? "İşaret algılama açıldı." : "İşaret algılama kapatıldı.")}
+            />
+            <SalterSatiri
+              baslik="Elden yardım için şehirdeki aileyi öner"
+              aciklama="Eşya vermek veya elden yardım etmek isteyen kişiye, sitedeki yardım başvurularından kendi şehrindeki en fazla 2 ailenin adı, ilçesi, ihtiyacı ve telefonu verilir (kişi başına toplam 4 aile; yorumlarda asla)."
+              acik={ayar.yardim_eslestirme_aktif}
+              degistir={(v) => void ayarKaydet({ yardim_eslestirme_aktif: v }, v ? "Şehir eşleştirme açıldı." : "Şehir eşleştirme kapatıldı.")}
+            />
+          </div>
+        </section>
+      )}
 
       {bolum === "yapay_zeka" && (
         <form onSubmit={kaydet} className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
@@ -209,8 +257,8 @@ export default function AyarlarSekmesi({
             <label htmlFor="dm-talimat" className={ETIKET_SINIFI}>Konuşma üslubu ve kurallar</label>
             <textarea id="dm-talimat" rows={12} value={taslak.sistem_talimati} onChange={(e) => guncelle("sistem_talimati", e.target.value)} className={`${METIN_ALANI_SINIFI} text-xs leading-relaxed`} />
             <p className="mt-1 text-[11px] text-gray-500">
-              Asistan bunlara ek olarak her cevapta şunları kendiliğinden bilir: yayındaki hikaye, kampanyalar, sitedeki bağış kalemleri ve
-              fiyatları, son gönderiler, kişinin notu ve son 15 mesajı, öğrenilen cevaplar.
+              Asistan bunlara ek olarak her cevapta şunları kendiliğinden bilir: aktif gönderileriniz ve onlara özel talimatlar, sitedeki bağış
+              kalemleri ve fiyatları, şehir bazlı yardım başvuruları, kişiyle önceki konuşması ve hakkındaki not, öğrenilen cevaplar.
             </p>
           </div>
           {kaydetDugmesi}

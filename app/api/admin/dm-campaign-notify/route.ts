@@ -66,10 +66,10 @@ export async function POST(req: Request) {
     try {
       const mesajlar = await mesajlariOku(kisiId);
       const metin = await tesekkurMesajiUret(ayar, kisi, kampanya, mesajlar);
-      const mid = await metinGonder(ayar, kanal, kisiId, metin);
+      const mid = await metinGonder(ayar, kanal, kisiId, metin, { yoneticiGonderimi: true });
       kayitlar.push({ yon: "admin_giden", mesaj: metin, tur: "kampanya_tesekkur", mid, durum: "gonderildi", gorsel_url: null, kampanya_id: kampanya.id, not: "Kampanya teşekkürü" });
       for (const url of kampanya.teslimat_gorselleri) {
-        const gorselMid = await gorselGonder(ayar, kanal, kisiId, url);
+        const gorselMid = await gorselGonder(ayar, kanal, kisiId, url, { yoneticiGonderimi: true });
         kayitlar.push({ yon: "admin_giden", mesaj: "", tur: "kampanya_tesekkur", mid: gorselMid, durum: "gonderildi", gorsel_url: url, kampanya_id: kampanya.id });
       }
       basarililar.push(kisiId);

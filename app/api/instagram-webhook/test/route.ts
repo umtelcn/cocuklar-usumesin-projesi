@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { govdeOku, hata, yoneticiDogrula } from "@/lib/server/adminYetki";
 import { ayarlariOku, kampanyalariOku } from "@/lib/dmStorage";
-import { cevapUret, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
+import { bagisGonderisiVar, cevapUret, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
 import { yardimBaglamiHazirla } from "@/lib/dmYardimEslestirme";
 
 export const maxDuration = 60;
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const tur = govde?.tur === "hikaye_yaniti" || govde?.tur === "yorum" ? govde.tur : "dm";
 
   const [ayar, kampanyalar] = await Promise.all([ayarlariOku(), kampanyalariOku()]);
-  const isaret = ayar.hikaye_isaret_modu && isaretMi(mesaj);
+  const isaret = ayar.hikaye_isaret_modu && bagisGonderisiVar(kampanyalar) && isaretMi(mesaj);
   const onEk = tur === "hikaye_yaniti" ? "[Hikayeye yanıt] " : tur === "yorum" ? "[Gönderiye yorum] " : "";
 
   try {

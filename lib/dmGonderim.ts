@@ -7,15 +7,47 @@ import { etkinAnahtarlar, type DmAyarlar, type DmKanal } from "@/lib/dmStorage";
 const IG_API = "https://graph.instagram.com/v21.0";
 const MANYCHAT_API = "https://api.manychat.com/fb/sending/sendContent";
 
-async function igPost(token: string, yol: string, govde: unknown): Promise<{ message_id?: string; id?: string }> {
-  const yanit = await fetch(`${IG_API}${yol}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(govde),
-    signal: AbortSignal.timeout(20_000),
-  });
+/** Instagram'ın "24 saatlik mesaj penceresi dışında" hatası mı? */
+function pencereDisiMi(detay: string): boolean {
+  return /2534022|outside of allowed window|outside the allowed window/i.test(detay);
+}
+
+export type GonderimSecenegi = {
+  /**
+   * Mesajı bir yönetici (insan) gönderiyor: 24 saatlik pencere kapanmışsa
+   * Instagram'ın HUMAN_AGENT etiketiyle (7 güne kadar) yeniden denenir.
+   * Meta uygulamasında "Human Agent" izni yoksa bu deneme de reddedilir.
+   * Asistanın otomatik cevaplarında KULLANILMAZ.
+   */
+  yoneticiGonderimi?: boolean;
+};
+
+async function igPost(
+  token: string,
+  yol: string,
+  govde: Record<string, unknown>,
+  secenek: GonderimSecenegi = {}
+): Promise<{ message_id?: string; id?: string }> {
+  const istek = (g: Record<string, unknown>) =>
+    fetch(`${IG_API}${yol}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(g),
+      signal: AbortSignal.timeout(20_000),
+    });
+  let yanit = await istek(govde);
   if (!yanit.ok) {
-    const detay = await yanit.text().catch(() => "");
+    let detay = await yanit.text().catch(() => "");
+    if (secenek.yoneticiGonderimi && pencereDisiMi(detay)) {
+      yanit = await istek({ ...govde, messaging_type: "MESSAGE_TAG", tag: "HUMAN_AGENT" });
+      if (yanit.ok) return ((await yanit.json().catch(() => null)) ?? {}) as { message_id?: string; id?: string };
+      detay = await yanit.text().catch(() => "");
+    }
+    if (pencereDisiMi(detay)) {
+      throw new Error(
+        "Instagram bu kişiye şu an mesaj göndermeye izin vermiyor: kişi son 24 saat içinde (yönetici gönderimlerinde 7 gün) size yazmamış. Kişi yeniden yazdığında gönderebilirsiniz."
+      );
+    }
     throw new Error(`Instagram gönderim hatası (${yanit.status}): ${detay.slice(0, 300)}`);
   }
   return ((await yanit.json().catch(() => null)) ?? {}) as { message_id?: string; id?: string };
@@ -66,7 +98,8 @@ export async function metinGonder(
   ayar: DmAyarlar,
   kanal: DmKanal,
   aliciId: string,
-  metin: string
+  metin: string,
+  secenek: GonderimSecenegi = {}
 ): Promise<string | undefined> {
   const anahtar = etkinAnahtarlar(ayar);
   if (kanal === "manychat") {
@@ -75,10 +108,12 @@ export async function metinGonder(
     return undefined;
   }
   if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
-  const veri = await igPost(anahtar.instagram, "/me/messages", {
-    recipient: { id: aliciId },
-    message: { text: metin },
-  });
+  const veri = await igPost(
+    anahtar.instagram,
+    "/me/messages",
+    { recipient: { id: aliciId }, message: { text: metin } },
+    secenek
+  );
   return veri.message_id;
 }
 
@@ -87,7 +122,8 @@ export async function gorselGonder(
   ayar: DmAyarlar,
   kanal: DmKanal,
   aliciId: string,
-  url: string
+  url: string,
+  secenek: GonderimSecenegi = {}
 ): Promise<string | undefined> {
   const anahtar = etkinAnahtarlar(ayar);
   if (kanal === "manychat") {
@@ -96,10 +132,12 @@ export async function gorselGonder(
     return undefined;
   }
   if (!anahtar.instagram) throw new Error("Instagram erişim anahtarı tanımlı değil.");
-  const veri = await igPost(anahtar.instagram, "/me/messages", {
-    recipient: { id: aliciId },
-    message: { attachment: { type: "image", payload: { url } } },
-  });
+  const veri = await igPost(
+    anahtar.instagram,
+    "/me/messages",
+    { recipient: { id: aliciId }, message: { attachment: { type: "image", payload: { url } } } },
+    secenek
+  );
   return veri.message_id;
 }
 

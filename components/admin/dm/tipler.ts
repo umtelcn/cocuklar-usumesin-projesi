@@ -5,10 +5,8 @@ export type Ayarlar = {
   yorum_cevapla_aktif: boolean;
   model: string;
   gecikme_saniye: number;
-  aktif_hikaye_konusu: string;
   hikaye_isaret_modu: boolean;
   yardim_eslestirme_aktif: boolean;
-  aktif_kampanya_id: string;
   sistem_talimati: string;
   openrouter_api_key: string;
   instagram_access_token: string;
@@ -20,11 +18,17 @@ export type Ayarlar = {
   env_manychat?: boolean;
 };
 
-export type Kampanya = {
+export type GonderiTuru = "bilgi" | "bagis";
+
+/** Hikaye / gönderi (sunucuda DmKampanya). */
+export type Gonderi = {
   id: string;
   baslik: string;
+  tur: GonderiTuru;
+  aktif: boolean;
+  aciklama: string;
   cocuk_bilgisi: string;
-  durum: "hazirlik" | "tamamlandi";
+  ozel_talimat: string;
   teslimat_gorselleri: string[];
   tesekkur_mesaji_sablonu: string;
   bagisci_id_listesi: string[];
@@ -84,7 +88,7 @@ export const TUR_ETIKETI: Partial<Record<Mesaj["tur"], string>> = {
   yorum: "💬 Yorum",
   tepki: "Tepki",
   ek: "📎 Ek / dekont",
-  kampanya_tesekkur: "🎁 Kampanya teşekkürü",
+  kampanya_tesekkur: "Fotoğraflı teşekkür",
 };
 
 export function kisiAdi(k: Pick<Kisi, "username" | "ad_soyad" | "id">): string {

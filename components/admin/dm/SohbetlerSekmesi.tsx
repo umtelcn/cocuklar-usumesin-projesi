@@ -19,7 +19,8 @@ import {
   KATEGORI_ROZETI,
   TUR_ETIKETI,
   kisiAdi,
-  type Kampanya,
+  type Gonderi,
+  type Hafiza,
   type Kategori,
   type Kisi,
   type Mesaj,
@@ -71,9 +72,9 @@ function KisiDetayi({
   kapat,
 }: {
   kisi: Kisi;
-  kampanyalar: Kampanya[];
+  kampanyalar: Gonderi[];
   mesgul: boolean;
-  islem: (govde: Record<string, unknown>, basari?: string) => Promise<boolean | undefined>;
+  islem: (govde: Record<string, unknown>, basari?: string) => Promise<unknown>;
   kampanyaDegistir: (id: string, ekle: boolean) => void;
   sil: () => void;
   kapat: () => void;
@@ -118,7 +119,7 @@ function KisiDetayi({
         </div>
 
         <div>
-          <p className="mb-2 text-xs font-semibold text-gray-700">Destek olduğu kampanyalar</p>
+          <p className="mb-2 text-xs font-semibold text-gray-700">Destek olduğu gönderiler</p>
           {kisi.ilgili_kampanyalar.length === 0 ? (
             <p className="text-xs text-gray-400">Yok</p>
           ) : (
@@ -138,10 +139,10 @@ function KisiDetayi({
               value=""
               disabled={mesgul}
               onChange={(e) => e.target.value && kampanyaDegistir(e.target.value, true)}
-              aria-label="Kampanyaya ekle"
+              aria-label="Gönderiye ekle"
               className="mt-2 h-9 w-full rounded-xl border border-dashed border-gray-300 bg-white px-2 text-xs text-gray-600"
             >
-              <option value="">+ Kampanyaya ekle</option>
+              <option value="">+ Gönderiye destekçi olarak ekle</option>
               {eklenebilir.map((k) => (
                 <option key={k.id} value={k.id}>{k.baslik}</option>
               ))}
@@ -176,24 +177,26 @@ function KisiDetayi({
 /* ------------------------------------------------------------------ */
 
 export default function SohbetlerSekmesi({
-  baslangicFiltresi,
   kisiler,
   setKisiler,
   kampanyalar,
+  asistanAcik,
   hafizayaKaydet,
+  hafizaGuncelle,
   kampanyalariYenile,
   sohbetAcikDegisti,
 }: {
-  baslangicFiltresi: SohbetFiltresi;
   kisiler: Kisi[];
+  asistanAcik: boolean;
+  hafizaGuncelle: (h: Hafiza[]) => void;
   setKisiler: (fn: (k: Kisi[]) => Kisi[]) => void;
-  kampanyalar: Kampanya[];
+  kampanyalar: Gonderi[];
   hafizayaKaydet: (soru: string, cevap: string) => Promise<boolean>;
   kampanyalariYenile: () => void;
   sohbetAcikDegisti: (acik: boolean) => void;
 }) {
   const bildir = useBildirim();
-  const [filtre, setFiltre] = useState<SohbetFiltresi>(baslangicFiltresi);
+  const [filtre, setFiltre] = useState<SohbetFiltresi>("tumu");
   const [arama, setArama] = useState("");
   const [seciliId, setSeciliId] = useState<string | null>(null);
   const [mesajlar, setMesajlar] = useState<Mesaj[]>([]);
@@ -202,6 +205,8 @@ export default function SohbetlerSekmesi({
   const [yazi, setYazi] = useState("");
   const [ogretilen, setOgretilen] = useState<string | null>(null);
   const [detayAcik, setDetayAcik] = useState(false);
+  /** Gönderilen cevabı asistan öğrensin mi? Kişi "sizi bekliyor" ise açık başlar. */
+  const [ogren, setOgren] = useState(false);
   const sonRef = useRef<HTMLDivElement>(null);
 
   const secili = kisiler.find((k) => k.id === seciliId) ?? null;
@@ -235,6 +240,7 @@ export default function SohbetlerSekmesi({
     setOgretilen(null);
     setDetayAcik(false);
     setYazi("");
+    setOgren(Boolean(kisiler.find((k) => k.id === id)?.insan_bekliyor));
     sohbetAcikDegisti(id !== null);
     if (id) void konusmaGetir(id);
   };
@@ -281,17 +287,18 @@ export default function SohbetlerSekmesi({
     if (!secili) return;
     setMesgul(true);
     try {
-      const veri = await adminIstek<{ kisi?: Kisi; mesaj?: Mesaj }>("dm-kisiler", {
+      const veri = await adminIstek<{ kisi?: Kisi; mesaj?: Mesaj; ogrenildi?: boolean; hafiza?: Hafiza[] }>("dm-kisiler", {
         method: "POST",
         body: { id: secili.id, ...govde },
       });
       kisiYerlestir(veri.kisi);
       if (veri.mesaj) setMesajlar((m) => [...m, veri.mesaj!]);
-      if (basari) bildir(basari, "basari");
-      return true;
+      if (veri.hafiza) hafizaGuncelle(veri.hafiza);
+      if (basari) bildir(veri.ogrenildi ? `${basari} Asistan bu cevabı öğrendi.` : basari, "basari");
+      return veri;
     } catch (err) {
       bildir(hataMesaji(err), "hata");
-      return false;
+      return null;
     } finally {
       setMesgul(false);
     }
@@ -301,7 +308,10 @@ export default function SohbetlerSekmesi({
     e.preventDefault();
     const metin = yazi.trim();
     if (!metin) return;
-    if (await islem({ islem: "mesaj_gonder", mesaj: metin }, "Gönderildi. Bu kişiye artık siz cevap veriyorsunuz.")) setYazi("");
+    if (await islem({ islem: "mesaj_gonder", mesaj: metin, ogren }, "Cevabınız gönderildi.")) {
+      setYazi("");
+      setOgren(false);
+    }
   };
 
   const kisiyiSil = async () => {
@@ -314,7 +324,7 @@ export default function SohbetlerSekmesi({
   };
 
   const kampanyaDegistir = async (kampanyaId: string, ekle: boolean) => {
-    if (await islem({ islem: ekle ? "kampanyaya_ekle" : "kampanyadan_cikar", kampanya_id: kampanyaId }, ekle ? "Kampanyaya eklendi." : "Kampanyadan çıkarıldı.")) {
+    if (await islem({ islem: ekle ? "kampanyaya_ekle" : "kampanyadan_cikar", kampanya_id: kampanyaId }, ekle ? "Destekçi olarak eklendi." : "Gönderiden çıkarıldı.")) {
       kampanyalariYenile();
     }
   };
@@ -438,7 +448,7 @@ export default function SohbetlerSekmesi({
             {secili.insan_bekliyor && (
               <div className="flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5">
                 <p className="min-w-0 flex-1 text-xs text-amber-800">
-                  <b>Bu kişi sizi bekliyor.</b> Asistan emin olamadığı için cevap vermedi.
+                  <b>Asistan bu mesaja nasıl cevap vereceğini bilemedi.</b> Cevabı aşağıya yazın: takipçiye gider, asistan da öğrenir.
                 </p>
                 <button type="button" disabled={mesgul} onClick={() => void islem({ islem: "insan_tamam" }, "Tamamlandı olarak işaretlendi.")} className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-600">
                   İlgilendim
@@ -447,7 +457,12 @@ export default function SohbetlerSekmesi({
             )}
             {secili.bot_durduruldu && !secili.insan_bekliyor && (
               <div className="shrink-0 border-b border-gray-200 bg-gray-100 px-4 py-2 text-center text-[11px] text-gray-600">
-                Bu kişiye siz cevap veriyorsunuz, asistan susuyor. Tekrar açmak için sağ üstteki <b>Bot</b> düğmesini kullanın.
+                Asistan bu kişiye cevap vermiyor. Yeniden başlatmak için sağ üstteki <b>Bot</b> düğmesini açın.
+              </div>
+            )}
+            {!asistanAcik && !secili.bot_durduruldu && !secili.insan_bekliyor && (
+              <div className="shrink-0 border-b border-gray-200 bg-gray-100 px-4 py-2 text-center text-[11px] text-gray-600">
+                Asistan genel olarak kapalı; kimseye otomatik cevap gitmiyor.
               </div>
             )}
 
@@ -459,9 +474,12 @@ export default function SohbetlerSekmesi({
                 const ogret = ogretBilgisi(i);
                 const giden = m.yon !== "gelen";
                 const yeniGun = i === 0 || new Date(mesajlar[i - 1].tarih).toDateString() !== new Date(m.tarih).toDateString();
+                const bilinmiyor = m.yon === "gelen" && m.durum === "insana_devredildi";
                 const balon =
                   m.durum === "hata"
                     ? "border border-red-200 bg-red-50 text-red-700"
+                    : bilinmiyor
+                      ? "border-2 border-amber-300 bg-amber-50 text-gray-800"
                     : m.yon === "gelen"
                       ? "border border-gray-200 bg-white text-gray-800"
                       : m.yon === "ai_giden"
@@ -483,6 +501,7 @@ export default function SohbetlerSekmesi({
                           {m.durum === "hata" ? `Cevap gönderilemedi. ${m.not ?? ""}` : m.mesaj}
                         </div>
                         <span className={`mt-0.5 px-1 text-[10px] text-gray-400 ${giden ? "text-right" : ""}`}>
+                          {bilinmiyor && <span className="font-semibold text-amber-600">Asistan cevap veremedi · </span>}
                           {m.yon === "ai_giden" ? "Asistan · " : m.yon === "admin_giden" ? "Siz · " : ""}
                           {saatFormati.format(new Date(m.tarih))}
                           {ogret && ogretilen !== m.id && (
@@ -502,7 +521,11 @@ export default function SohbetlerSekmesi({
               <div ref={sonRef} />
             </div>
 
-            <form onSubmit={mesajGonder} className="flex shrink-0 items-end gap-2 border-t border-gray-200 bg-white p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:p-3">
+            <label className="flex shrink-0 items-center gap-2 border-t border-gray-200 bg-white px-3 pt-2 text-[11px] text-gray-600 sm:px-4">
+              <input type="checkbox" checked={ogren} onChange={(e) => setOgren(e.target.checked)} />
+              Asistan bu cevabı öğrensin (benzer sorulara kendisi cevap versin)
+            </label>
+            <form onSubmit={mesajGonder} className="flex shrink-0 items-end gap-2 bg-white p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:p-3">
               <textarea
                 value={yazi}
                 onChange={(e) => setYazi(e.target.value)}
@@ -514,8 +537,8 @@ export default function SohbetlerSekmesi({
                 }}
                 rows={1}
                 maxLength={2000}
-                placeholder="Mesaj yazın…"
-                aria-label="Mesaj yazın"
+                placeholder="Cevabınızı yazın…"
+                aria-label="Cevap yazın"
                 className="max-h-32 min-h-[40px] flex-1 resize-none rounded-2xl border-0 bg-gray-100 px-4 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-300"
               />
               <button type="submit" disabled={mesgul || !yazi.trim()} aria-label="Gönder" className="ui-focus flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-40">
