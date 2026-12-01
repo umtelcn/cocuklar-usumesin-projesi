@@ -28,19 +28,36 @@ export function manychatBlogu(mesajlar: ManyChatMesaji[]) {
   return { version: "v2", content: { type: "instagram", messages: mesajlar } };
 }
 
+/**
+ * ManyChat `subscriber_id`'yi sayı olarak bekler. Güvenli tam sayı aralığındaysa
+ * sayı, değilse (hassasiyet kaybı olmasın diye) metin olarak gönderilir.
+ */
+function aboneKimligi(aboneId: string): number | string {
+  const sayi = Number(aboneId);
+  return /^\d+$/.test(aboneId) && Number.isSafeInteger(sayi) ? sayi : aboneId;
+}
+
 async function manychatGonder(apiKey: string, aboneId: string, mesajlar: ManyChatMesaji[]) {
   const yanit = await fetch(MANYCHAT_API, {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      subscriber_id: /^\d+$/.test(aboneId) ? Number(aboneId) : aboneId,
+      subscriber_id: aboneKimligi(aboneId),
       data: manychatBlogu(mesajlar),
     }),
     signal: AbortSignal.timeout(20_000),
   });
-  const veri = (await yanit.json().catch(() => null)) as { status?: string; message?: string } | null;
+  const ham = await yanit.text().catch(() => "");
+  let veri: { status?: string; message?: string } | null = null;
+  try {
+    veri = ham ? JSON.parse(ham) : null;
+  } catch {
+    // JSON olmayan yanıt: ham metin hata mesajına yazılır.
+  }
   if (!yanit.ok || veri?.status === "error") {
-    throw new Error(`ManyChat gönderim hatası (${yanit.status}): ${veri?.message ?? "bilinmiyor"}`);
+    // Tam yanıt (message + details) panelde görünsün diye olduğu gibi yazılır.
+    const detay = veri ? JSON.stringify(veri) : ham || "boş yanıt";
+    throw new Error(`ManyChat gönderim hatası (${yanit.status}): ${detay.slice(0, 1500)}`);
   }
 }
 

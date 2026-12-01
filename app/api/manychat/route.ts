@@ -2,7 +2,7 @@ import { after, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { ayarlariOku, etkinAnahtarlar, kisiIdTemizle } from "@/lib/dmStorage";
 import { gelenIsle, type GelenOlay, type IslemSonucu } from "@/lib/dmBeyin";
-import { manychatBlogu, metinGonder } from "@/lib/dmGonderim";
+import { manychatBlogu } from "@/lib/dmGonderim";
 
 export const maxDuration = 180;
 
@@ -15,11 +15,11 @@ export const maxDuration = 180;
  * - `secret` URL'den (`?secret=` / `?token=`), gövdeden (`secret` / `token`) veya
  *   `X-Dm-Token` başlığından okunur.
  * - Tür: gövdede veya URL'de `type` (`dm` | `story_reply` | `story_mention` | `comment`).
- * - Cevap ~8 sn içinde üretilirse doğrudan Dynamic Block v2 olarak döner.
- *   Yetişmezse ve ManyChat API anahtarı kayıtlıysa boş blok dönülür, cevap hazır
- *   olunca `/fb/sending/sendContent` ile gönderilir (ManyChat ~10 sn bekler).
- * - `?mod=gecikmeli` (API anahtarı gerekir): hemen boş blok, cevap ayarlardaki gecikmeyle API'den.
- * - `?yanit=json`: `{ durum, cevap }` döner (Custom Field eşlemesi için `$.cevap`).
+ * - ManyChat API anahtarı kayıtlıysa (önerilen, "Actions → External Request" için ŞART):
+ *   cevap her zaman `/fb/sending/sendContent` ile Instagram DM'ine gönderilir ve
+ *   `{ status: "success", durum, cevap }` döner (8 sn'de bitmediyse `durum: "kuyrukta"`).
+ * - Anahtar yoksa: cevap Dynamic Block v2 olarak döner ("Dynamic Content" bloğu için).
+ *   `?yanit=json` ile `{ durum, cevap }` döner.
  */
 
 /** ManyChat'in ~10 sn zaman aşımından önce senkron cevap için beklenen süre. */
@@ -136,39 +136,32 @@ export async function POST(req: Request) {
       jsonYanit ? { durum, cevap } : manychatBlogu(cevap ? [{ type: "text", text: cevap }] : [])
     );
 
-  // Gecikmeli mod: hemen dön, cevabı ayarlardaki gecikmeyle API üzerinden gönder.
-  if (url.searchParams.get("mod") === "gecikmeli" && anahtar.manychat) {
-    after(() => gelenIsle(olay, { gonder: true }).catch((err) => console.error("ManyChat olayı işlenemedi:", err)));
-    return yanitla("kuyrukta", "");
-  }
-
-  // Senkron deneme: cevap ManyChat'in zaman aşımından önce hazırsa doğrudan Dynamic Block.
-  const islem = gelenIsle(olay, { gonder: false });
-  const zamanAsimi = Symbol("zaman-asimi");
-  const ilk = await Promise.race([
-    islem,
-    new Promise<typeof zamanAsimi>((r) => setTimeout(() => r(zamanAsimi), SENKRON_SURE_MS)),
-  ]);
-
-  if (ilk !== zamanAsimi) {
-    const sonuc = ilk as IslemSonucu;
-    return yanitla(sonuc.durum, sonuc.durum === "cevaplandi" ? sonuc.cevap : "");
-  }
-
+  // "Actions → External Request" HTTP yanıtındaki Dynamic Block'u kullanıcıya göstermez.
+  // Bu yüzden ManyChat API anahtarı varsa cevap HER ZAMAN /fb/sending/sendContent ile
+  // gönderilir (ayarlardaki gecikme dahil). ManyChat ~10 sn beklediği için sonuç o sürede
+  // hazır değilse işlem arka planda (after) tamamlanır ve "kuyrukta" dönülür.
   if (anahtar.manychat) {
-    // Yetişmedi: boş blok dön, cevap hazır olunca sendContent ile gönder.
-    after(async () => {
-      try {
-        const sonuc = await islem;
-        if (sonuc.durum === "cevaplandi") await metinGonder(ayar, "manychat", kisi, sonuc.cevap);
-      } catch (err) {
-        console.error("ManyChat asenkron cevabı gönderilemedi:", err);
-      }
+    const islem = gelenIsle(olay, { gonder: true }).catch((err): IslemSonucu => {
+      console.error("ManyChat olayı işlenemedi:", err);
+      return { durum: "hata", not: err instanceof Error ? err.message : "Bilinmeyen hata" };
     });
-    return yanitla("kuyrukta", "");
+    after(() => islem);
+    const zamanAsimi = Symbol("zaman-asimi");
+    const ilk = await Promise.race([
+      islem,
+      new Promise<typeof zamanAsimi>((r) => setTimeout(() => r(zamanAsimi), SENKRON_SURE_MS)),
+    ]);
+    const sonuc: IslemSonucu | null = ilk === zamanAsimi ? null : (ilk as IslemSonucu);
+    return NextResponse.json({
+      status: "success",
+      durum: sonuc?.durum ?? "kuyrukta",
+      cevap: sonuc?.durum === "cevaplandi" ? sonuc.cevap : "",
+      ...(sonuc && "not" in sonuc && sonuc.not ? { not: sonuc.not } : {}),
+    });
   }
 
-  // API anahtarı yok: beklemekten başka yol yok (ManyChat zaman aşımına uğrayabilir).
-  const sonuc = await islem;
+  // API anahtarı yok: cevap yalnızca Dynamic Block olarak dönebilir. Bu, ManyChat'te
+  // "External Request" ile değil "Dynamic Content" bloğuyla kullanıldığında görünür.
+  const sonuc = await gelenIsle(olay, { gonder: false });
   return yanitla(sonuc.durum, sonuc.durum === "cevaplandi" ? sonuc.cevap : "");
 }
