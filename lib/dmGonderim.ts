@@ -164,6 +164,60 @@ export async function metinGonder(
   return mid;
 }
 
+/** Birden çok mesajın gönderimi yarıda kaldı: o ana kadar gidenlerin kimlikleri saklanır. */
+export class KismiGonderimHatasi extends Error {
+  /** Başarıyla gönderilen parçaların mesaj kimlikleri (gönderim sırasıyla). */
+  readonly gonderilenler: (string | undefined)[];
+
+  constructor(message: string, gonderilenler: (string | undefined)[]) {
+    super(message);
+    this.gonderilenler = gonderilenler;
+  }
+}
+
+/** ManyChat tek istekte en fazla 10 mesaj kabul eder. */
+const MANYCHAT_MESAJ_SINIRI = 10;
+
+/**
+ * Metinleri SIRAYLA, her biri ayrı mesaj olacak şekilde gönderir (ör. teşekkür,
+ * alıcı adı, IBAN: takipçi her birini ayrı ayrı basılı tutup kopyalayabilsin).
+ * ManyChat'te tek istekle (sıra garanti), Instagram'da ardışık isteklerle gider.
+ * Dönen dizi, her metin için (Instagram'da) son mesaj kimliğini içerir.
+ * Metinler boş olmamalıdır.
+ */
+export async function metinlerGonder(
+  ayar: DmAyarlar,
+  kanal: DmKanal,
+  aliciId: string,
+  metinler: string[],
+  secenek: GonderimSecenegi = {}
+): Promise<(string | undefined)[]> {
+  const anahtar = etkinAnahtarlar(ayar);
+  if (manychatMi(kanal)) {
+    if (!anahtar.manychat) throw new Error("ManyChat API anahtarı tanımlı değil.");
+    const mesajlar = metinler.flatMap((m) => mesajiBol(m)).map((text) => ({ type: "text" as const, text }));
+    for (let i = 0; i < mesajlar.length; i += MANYCHAT_MESAJ_SINIRI) {
+      try {
+        await manychatGonder(anahtar.manychat, aliciId, mesajlar.slice(i, i + MANYCHAT_MESAJ_SINIRI), kanal === "manychat_fb");
+      } catch (err) {
+        if (i === 0) throw err;
+        throw new KismiGonderimHatasi(err instanceof Error ? err.message : "Gönderim yarıda kaldı.", []);
+      }
+    }
+    return metinler.map(() => undefined);
+  }
+  const kimlikler: (string | undefined)[] = [];
+  for (const metin of metinler) {
+    try {
+      kimlikler.push(await metinGonder(ayar, kanal, aliciId, metin, secenek));
+    } catch (err) {
+      if (kimlikler.length === 0) throw err;
+      throw new KismiGonderimHatasi(err instanceof Error ? err.message : "Gönderim yarıda kaldı.", kimlikler);
+    }
+  }
+  return kimlikler;
+}
+
 /** Herkese açık URL'deki görseli DM olarak gönderir. */
 export async function gorselGonder(
   ayar: DmAyarlar,

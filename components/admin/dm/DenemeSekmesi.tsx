@@ -19,6 +19,10 @@ type Balon = {
   isaret?: boolean;
   kategori?: Kategori | null;
   gonderi?: string | null;
+  /** Aynı cevabın ayrı mesaj olarak giden devam parçası (alıcı adı, IBAN…). */
+  parca?: boolean;
+  /** Cevabın bölünmemiş hali ("Doğrusunu öğret" bununla açılır). */
+  tamMetin?: string;
 };
 
 const ORNEKLER: { etiket: string; mesaj: string; tur: TestTuru }[] = [
@@ -75,12 +79,16 @@ export default function DenemeSekmesi({
         isaret?: boolean;
         kategori?: Kategori | null;
         kampanya?: string | null;
+        parcalar?: string[];
         error?: string;
       } | null;
       if (!yanit.ok || !veri?.cevap) throw new Error(veri?.error || "Cevap alınamadı.");
+      // Takipçiye ayrı mesajlar olarak gidecek parçalar ayrı balonlarda gösterilir.
+      const [ilk, ...devami] = veri.parcalar?.length ? veri.parcalar : [veri.cevap];
       setSohbet((s) => [
         ...s,
-        { kim: "ai", metin: veri.cevap!, tur, devret: veri.insana_devret, soru: metin, isaret: veri.isaret, kategori: veri.kategori, gonderi: veri.kampanya },
+        { kim: "ai", metin: ilk, tamMetin: veri.cevap, tur, devret: veri.insana_devret, soru: metin, isaret: veri.isaret, kategori: veri.kategori, gonderi: veri.kampanya },
+        ...devami.map((parca): Balon => ({ kim: "ai", metin: parca, tur, parca: true })),
       ]);
     } catch (err) {
       setSohbet((s) => [...s, { kim: "ai", metin: hataMesaji(err), hata: true }]);
@@ -133,7 +141,7 @@ export default function DenemeSekmesi({
                   )}
                   {b.devret ? "Asistan bu mesaja cevap vermezdi; mesaj kutusunda \"sizi bekliyor\" olarak işaretlenirdi." : b.metin}
                 </div>
-                {b.kim === "ai" && !b.hata && (
+                {b.kim === "ai" && !b.hata && !b.parca && (
                   <span className="mt-1 flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
                     {b.isaret && <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">Destek işareti algılandı</span>}
                     {b.kategori && b.kategori !== "genel" && (
@@ -146,7 +154,7 @@ export default function DenemeSekmesi({
                   </span>
                 )}
                 {b.kim === "ai" && b.soru && ogretilen === i && (
-                  <OgretFormu soru={b.soru} baslangic={b.devret ? "" : b.metin} kaydet={hafizayaKaydet} kapat={() => setOgretilen(null)} />
+                  <OgretFormu soru={b.soru} baslangic={b.devret ? "" : (b.tamMetin ?? b.metin)} kaydet={hafizayaKaydet} kapat={() => setOgretilen(null)} />
                 )}
               </div>
             </div>

@@ -27,7 +27,7 @@ import {
   type KisiKategori,
   type MesajTur,
 } from "@/lib/dmStorage";
-import { metinGonder, yorumaCevapVer } from "@/lib/dmGonderim";
+import { KismiGonderimHatasi, metinlerGonder, yorumaCevapVer } from "@/lib/dmGonderim";
 import { paylasilanAileler, sadelestir, yardimBaglamiHazirla, type YardimBaglami } from "@/lib/dmYardimEslestirme";
 
 /**
@@ -239,7 +239,8 @@ async function sistemPromptu(ayar: DmAyarlar, b: Baglam): Promise<string> {
   }
 
   parcalar.push(
-    "TAMLIK: Cevabı asla yarım bırakma. Bir sayı söylediysen ('iki ailemiz var' gibi) o kadarını eksiksiz yaz. Uzun açıklama yerine kısa ve tam cümleler kur.\n\n" +
+    "IBAN PAYLAŞIRKEN: Banka bilgisini her zaman ayrı satırlarda 'Alıcı: …' ve 'IBAN: …' olarak yaz. Sistem alıcı adını ve IBAN'ı, takipçi kolayca kopyalayabilsin diye ayrı mesajlar olarak gönderir; bu satırlardan önce teşekkürünü ve kısa açıklamanı yaz.\n\n" +
+      "TAMLIK: Cevabı asla yarım bırakma. Bir sayı söylediysen ('iki ailemiz var' gibi) o kadarını eksiksiz yaz. Uzun açıklama yerine kısa ve tam cümleler kur.\n\n" +
       "ÇIKTI BİÇİMİ: Önce kişiye gidecek cevabı yaz. Ardından, kişinin GÖRMEYECEĞİ şu üç etiketi ayrı satırlarda ekle:\n" +
       "[[KATEGORI: bagisci | yardim_isteyen | genel]]  (bağış/destek niyeti → bagisci; yardım/eşya/erzak isteyen → yardim_isteyen)\n" +
       "[[KAMPANYA: <kişinin ilgilendiği / destek olmak istediği gönderinin parantez içindeki kimliği veya yok>]]\n" +
@@ -489,6 +490,66 @@ export async function dosyaDekontMu(ayar: DmAyarlar, tur: string, veri: Buffer):
   return metin.includes("DEKONT") && !/DIGER|DİĞER/.test(metin);
 }
 
+/* ------------------------------------------------------------------ */
+/* IBAN ve alıcı adı ayrı mesajlarda                                   */
+/* ------------------------------------------------------------------ */
+
+const KOPYALAMA_IPUCU = "Ziraat Bankası hesap bilgilerimiz aşağıda, basılı tutarak kopyalayabilirsiniz 👇";
+const KISA_KOPYALAMA_IPUCU = "Hesap bilgilerimiz aşağıda, basılı tutarak kopyalayabilirsiniz 👇";
+const BOSLUKLU_IBAN = /\bTR\s?\d{2}(?:\s?\d{4}){5}\s?\d{2}\b/g;
+/** "Ziraat Bankası TL IBAN: TR…", "IBAN'ımız: TR…", "IBAN numaramız TR…" ya da yalnızca "TR…". */
+const ETIKETLI_IBAN = new RegExp(
+  `(?:(?:Ziraat\\s+Bankas[ıi]\\s*)?(?:TL\\s*)?IBAN(?:['’][a-zçğıöşü]+)?(?:\\s*(?:numaram[ıi]z|numaras[ıi]|no))?\\s*[:：]?\\s*)?${IBAN}`,
+  "giu"
+);
+/** "Alıcı: …", "Alıcı adı: …", "Hesap sahibi: …" (satır sonuna ya da IBAN etiketine kadar). */
+const ETIKETLI_ALICI =
+  /(?:Al[ıi]c[ıi](?:\s*ad[ıi])?|Hesap\s+(?:sahibi|ad[ıi]))\s*[:：]\s*[^\n]*?(?=\s*(?:Ziraat\s+Bankas|TL\s*IBAN|IBAN\b|TR\d{24})|$)/gimu;
+/** IBAN çıkarıldıktan sonra tek başına kalan banka başlıkları. */
+const BANKA_BASLIGI =
+  /^(?:ziraat\s+bankas[ıi](?:\s+tl)?(?:\s+hesab[ıi](?:m[ıi]z)?)?|banka\s+bilgilerimiz|hesap\s+bilgilerimiz|banka\s+hesab[ıi]m[ıi]z|havale\s*\/?\s*eft\s+bilgilerimiz)\s*[:：]?$/iu;
+
+const sadeAd = (t: string) =>
+  t.toLocaleLowerCase("tr").replace(/[^\p{L}\s]/gu, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Cevapta derneğin IBAN'ı varsa, takipçi kolayca kopyalayabilsin diye cevabı
+ * ayrı mesajlara böler: [teşekkür / açıklama, alıcı adı, IBAN, (varsa) devamı].
+ * Alıcı adı ve IBAN, modelin yazdığından bağımsız olarak HER ZAMAN resmi
+ * değerleriyle gönderilir. IBAN yoksa cevap tek parça olarak döner.
+ */
+export function ibanParcala(metin: string): string[] {
+  const duz = metin.replace(BOSLUKLU_IBAN, (x) => x.replace(/\s/g, ""));
+  if (!duz.includes(IBAN)) return [metin];
+
+  const once: string[] = [];
+  const sonra: string[] = [];
+  let bankaGoruldu = false;
+  for (const satir of duz.split("\n")) {
+    let kalan = satir.replace(ETIKETLI_IBAN, "").replace(ETIKETLI_ALICI, "");
+    const yalnizBanka = sadeAd(kalan) === sadeAd(IBAN_ALICI) || BANKA_BASLIGI.test(kalan.trim());
+    const bankaSatiri = kalan !== satir || yalnizBanka;
+    if (yalnizBanka) kalan = "";
+    kalan = kalan.replace(/\s+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trimEnd();
+    if (bankaSatiri) {
+      if (/[\p{L}\p{N}]/u.test(kalan)) (bankaGoruldu ? sonra : once).push(kalan);
+      bankaGoruldu = true;
+    } else {
+      (bankaGoruldu ? sonra : once).push(satir);
+    }
+  }
+
+  const birlestir = (l: string[]) => l.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  let ilk = birlestir(once).replace(/\s*[:：]\s*$/u, ".");
+  if (!/👇|kopyala|aşağıda/iu.test(ilk)) {
+    // Model bankayı zaten andıysa ipucunda tekrar edilmez.
+    const ipucu = /ziraat/iu.test(ilk) ? KISA_KOPYALAMA_IPUCU : KOPYALAMA_IPUCU;
+    ilk = ilk ? `${ilk}\n\n${ipucu}` : ipucu;
+  }
+  const son = birlestir(sonra);
+  return [ilk, IBAN_ALICI, IBAN, ...(son ? [son] : [])];
+}
+
 export type AiKarari = {
   cevap: string;
   devret: boolean;
@@ -588,7 +649,8 @@ export type GelenOlay = {
 };
 
 export type IslemSonucu =
-  | { durum: "cevaplandi"; cevap: string }
+  /** `parcalar`: takipçiye ayrı mesajlar olarak giden metinler (ör. teşekkür, alıcı adı, IBAN). */
+  | { durum: "cevaplandi"; cevap: string; parcalar: string[] }
   | { durum: "insana_devredildi" | "atlandi" | "kapali" | "durduruldu" | "hata"; cevap?: undefined; not?: string };
 
 type IsleSecenekleri = {
@@ -728,26 +790,42 @@ export async function gelenIsle(olay: GelenOlay, { gonder }: IsleSecenekleri): P
       return { durum: "insana_devredildi" };
     }
 
-    let mid: string | undefined;
+    // IBAN paylaşılıyorsa alıcı adı ve IBAN ayrı mesajlar olarak gider (kolay kopyalama).
+    // Yorumlar herkese açık tek cevaptır; bölünmez.
+    const parcalar = yorum ? [karar.cevap] : ibanParcala(karar.cevap);
+    const modelNotu = `Model: ${ayar.model}${isaret ? " · İşaret algılandı" : ""}${ek ? " · Dekont algılandı" : ""}`;
+    /** Gönderilen parçaları (her biri ayrı mesaj) konuşma geçmişine yazar. */
+    const kaydet = (kimlikler: (string | undefined)[], adet: number) =>
+      mesajEkle(
+        olay.kisi_id,
+        parcalar.slice(0, adet).map((mesaj, i) => ({
+          yon: "ai_giden" as const,
+          mesaj,
+          tur: yorum ? ("yorum" as const) : ("dm" as const),
+          mid: kimlikler[i],
+          durum: "gonderildi" as const,
+          kampanya_id: kampanyaId,
+          ...(i === 0 ? { not: modelNotu } : {}),
+        })),
+        kisiYamasi
+      );
+
+    let kimlikler: (string | undefined)[] = [];
     if (gonder) {
-      mid = yorum && olay.yorum_id
-        ? await yorumaCevapVer(ayar, olay.yorum_id, karar.cevap)
-        : await metinGonder(ayar, olay.kanal, olay.kisi_id, karar.cevap);
+      try {
+        kimlikler = yorum && olay.yorum_id
+          ? [await yorumaCevapVer(ayar, olay.yorum_id, karar.cevap)]
+          : await metinlerGonder(ayar, olay.kanal, olay.kisi_id, parcalar);
+      } catch (err) {
+        // Bir kısmı gittiyse, gidenler geçmişte görünsün; kalanı hata olarak işaretlenir.
+        if (err instanceof KismiGonderimHatasi) {
+          await kaydet(err.gonderilenler, Math.max(1, err.gonderilenler.length)).catch(() => {});
+        }
+        throw err;
+      }
     }
-    await mesajEkle(
-      olay.kisi_id,
-      {
-        yon: "ai_giden",
-        mesaj: karar.cevap,
-        tur: yorum ? "yorum" : "dm",
-        mid,
-        durum: "gonderildi",
-        kampanya_id: kampanyaId,
-        not: `Model: ${ayar.model}${isaret ? " · İşaret algılandı" : ""}${ek ? " · Dekont algılandı" : ""}`,
-      },
-      kisiYamasi
-    );
-    return { durum: "cevaplandi", cevap: karar.cevap };
+    await kaydet(kimlikler, parcalar.length);
+    return { durum: "cevaplandi", cevap: parcalar.join("\n\n"), parcalar };
   } catch (err) {
     const not = err instanceof Error ? err.message.slice(0, 300) : "Bilinmeyen hata";
     console.error("DM işlenemedi:", err);

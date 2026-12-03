@@ -150,9 +150,12 @@ export async function POST(req: Request) {
   };
 
   const jsonYanit = url.searchParams.get("yanit") === "json";
-  const yanitla = (durum: string, cevap: string) =>
+  // Dynamic Block'ta her parça (teşekkür, alıcı adı, IBAN) ayrı mesajdır.
+  const yanitla = (durum: string, parcalar: string[]) =>
     NextResponse.json(
-      jsonYanit ? { durum, cevap } : manychatBlogu(cevap ? [{ type: "text", text: cevap }] : [], facebook)
+      jsonYanit
+        ? { durum, cevap: parcalar.join("\n\n") }
+        : manychatBlogu(parcalar.map((text) => ({ type: "text" as const, text })), facebook)
     );
 
   // "Actions → External Request" HTTP yanıtındaki Dynamic Block'u kullanıcıya göstermez.
@@ -182,5 +185,5 @@ export async function POST(req: Request) {
   // API anahtarı yok: cevap yalnızca Dynamic Block olarak dönebilir. Bu, ManyChat'te
   // "External Request" ile değil "Dynamic Content" bloğuyla kullanıldığında görünür.
   const sonuc = await gelenIsle(olay, { gonder: false });
-  return yanitla(sonuc.durum, sonuc.durum === "cevaplandi" ? sonuc.cevap : "");
+  return yanitla(sonuc.durum, sonuc.durum === "cevaplandi" ? sonuc.parcalar : []);
 }

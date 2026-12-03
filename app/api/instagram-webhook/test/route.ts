@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { govdeOku, hata, yoneticiDogrula } from "@/lib/server/adminYetki";
 import { ayarlariOku, kampanyalariOku } from "@/lib/dmStorage";
-import { bagisGonderisiVar, cevapUret, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
+import { bagisGonderisiVar, cevapUret, ibanParcala, isaretMi, sohbetiTemizle } from "@/lib/dmBeyin";
 import { yardimBaglamiHazirla } from "@/lib/dmYardimEslestirme";
 
 export const maxDuration = 60;
@@ -37,6 +37,8 @@ export async function POST(req: Request) {
     const karar = await cevapUret(ayar, sohbet, { kisi: null, tur, isaret, kampanyalar, yardimBaglami: yardim.metin });
     return NextResponse.json({
       cevap: karar.cevap,
+      // Takipçiye ayrı mesajlar olarak gidecek parçalar (IBAN paylaşılıyorsa bölünür).
+      parcalar: karar.devret || tur === "yorum" ? [karar.cevap] : ibanParcala(karar.cevap),
       insana_devret: karar.devret,
       isaret,
       kategori: karar.kategori,
