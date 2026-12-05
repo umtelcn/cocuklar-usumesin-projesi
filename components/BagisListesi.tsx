@@ -8,8 +8,8 @@ import { sonBagisSil, useSonBagislar } from "@/lib/sonBagis";
 import { paraFormati } from "@/lib/format";
 import type { Urun } from "@/components/bagis/types";
 import {
+  faChevronDown,
   faComment,
-  faGift,
   faHandHoldingHeart,
   faPenToSquare,
   faCheck,
@@ -23,13 +23,14 @@ import { faInstagram } from "@fortawesome/free-brands-svg-icons";
 
 /**
  * "urun": `/destek` — ürün bağışları, ürün rozetleriyle (`1 Ayakkabı`, `1 Mont`).
- * "nakdi": `/` — tüm bağışlar, yalnızca ad/Instagram, TL tutarı ve mesajla.
+ * "nakdi": `/` — tüm bağışlar, ad/Instagram, TL tutarı, (varsa) ürün rozetleri ve mesajla.
  */
 export type BagisListesiGorunumu = "urun" | "nakdi";
 
 interface UrunKalemi {
   adet: number;
   ad: string;
+  gorsel: string;
 }
 
 interface BagisKisi {
@@ -54,7 +55,10 @@ interface ListeBagisi extends BagisKaydi {
   urunler: UrunKalemi[];
 }
 
-const LISTE_SINIRI = 15;
+/** İlk açılışta ve "Devamını gör" ile her seferinde eklenen kart sayısı. */
+const SAYFA_BOYUTU = 10;
+/** Listede gösterilecek en fazla kart (kullanıcının kendi bağışları hariç). */
+const EN_FAZLA_KART = 20;
 const YENILEME_GECIKMESI_MS = 600;
 const BAGIS_ALANLARI =
   "id, ad_soyad, instagram_kullanici_adi, mesaj, is_anonymous, nakdi_tutar, toplam_tutar";
@@ -93,13 +97,14 @@ function basHarfler(ad: string) {
 /** Eski kayıtlarda kalan genel anonim adlar (baş harf bilgisi yok). */
 const GENEL_ANONIM_ADLAR = new Set(["Anonim Bağışçı", "Gizli Kahraman", ""]);
 
-/** Ürün içeren son bağışları, kalemleriyle birlikte çeker. */
-async function urunBagislariniGetir(): Promise<HamBagis[]> {
+/** Ürün içeren son `sinir` bağışı, kalemleriyle birlikte çeker. */
+async function urunBagislariniGetir(sinir: number): Promise<HamBagis[]> {
+  // Bir bağışta birden çok kalem olabildiği için kalem satırları bolca çekilir.
   const { data: detayVerisi, error: detayHata } = await supabase
     .from("bagis_detaylari")
     .select("id, bagis_id, urun_id, adet")
     .order("id", { ascending: false })
-    .limit(80);
+    .limit(sinir * 6);
 
   if (detayHata) throw detayHata;
   if (!detayVerisi || detayVerisi.length === 0) return [];
@@ -109,7 +114,7 @@ async function urunBagislariniGetir(): Promise<HamBagis[]> {
     const bId = Number(satir.bagis_id);
     if (bId && !bagisIdleri.includes(bId)) {
       bagisIdleri.push(bId);
-      if (bagisIdleri.length === LISTE_SINIRI) break;
+      if (bagisIdleri.length === sinir) break;
     }
   }
 
@@ -142,40 +147,51 @@ async function urunBagislariniGetir(): Promise<HamBagis[]> {
   return sonuc;
 }
 
-/** Ürünlü ya da ürünsüz, en son yapılan bağışları çeker. */
-async function tumBagislariGetir(): Promise<HamBagis[]> {
+/** Verilen bağışların ürün kalemlerini `bagis_id → kalemler` haritası olarak çeker. */
+async function kalemleriGetir(bagisIdleri: number[]) {
+  const harita = new Map<number, HamBagis["kalemler"]>();
+  if (bagisIdleri.length === 0) return harita;
+
+  const { data, error } = await supabase
+    .from("bagis_detaylari")
+    .select("bagis_id, urun_id, adet")
+    .in("bagis_id", bagisIdleri);
+  if (error) throw error;
+
+  for (const d of data ?? []) {
+    const adet = Number(d.adet);
+    if (!(adet > 0)) continue;
+    const bId = Number(d.bagis_id);
+    const mevcut = harita.get(bId) ?? [];
+    mevcut.push({ urun_id: Number(d.urun_id), adet });
+    harita.set(bId, mevcut);
+  }
+  return harita;
+}
+
+/** Ürünlü ya da ürünsüz, en son yapılan `sinir` bağışı kalemleriyle birlikte çeker. */
+async function tumBagislariGetir(sinir: number): Promise<HamBagis[]> {
   const { data, error } = await supabase
     .from("bagislar")
     .select(BAGIS_ALANLARI)
     .order("created_at", { ascending: false })
-    .limit(LISTE_SINIRI);
+    .limit(sinir);
   if (error) throw error;
-  return (data ?? []).map((k) => ({ ...k, id: Number(k.id), kalemler: [] }));
+
+  const kisiler = (data ?? []).map((k) => ({ ...k, id: Number(k.id) }));
+  const kalemHaritasi = await kalemleriGetir(kisiler.map((k) => k.id));
+  return kisiler.map((k) => ({ ...k, kalemler: kalemHaritasi.get(k.id) ?? [] }));
 }
 
 /** Kullanıcının kendi bağışlarını (id listesiyle) kalemleriyle birlikte çeker. */
 async function kendiBagislariniGetir(bagisIdleri: number[]): Promise<HamBagis[]> {
   if (bagisIdleri.length === 0) return [];
 
-  const [kisiSonucu, detaySonucu] = await Promise.all([
+  const [kisiSonucu, kalemHaritasi] = await Promise.all([
     supabase.from("bagislar").select(BAGIS_ALANLARI).in("id", bagisIdleri),
-    supabase
-      .from("bagis_detaylari")
-      .select("bagis_id, urun_id, adet")
-      .in("bagis_id", bagisIdleri),
+    kalemleriGetir(bagisIdleri),
   ]);
   if (kisiSonucu.error) throw kisiSonucu.error;
-  if (detaySonucu.error) throw detaySonucu.error;
-
-  const kalemHaritasi = new Map<number, HamBagis["kalemler"]>();
-  for (const d of detaySonucu.data ?? []) {
-    const adet = Number(d.adet);
-    if (!(adet > 0)) continue;
-    const bId = Number(d.bagis_id);
-    const mevcut = kalemHaritasi.get(bId) ?? [];
-    mevcut.push({ urun_id: Number(d.urun_id), adet });
-    kalemHaritasi.set(bId, mevcut);
-  }
 
   return (kisiSonucu.data ?? []).map((k) => ({
     ...k,
@@ -185,26 +201,29 @@ async function kendiBagislariniGetir(bagisIdleri: number[]): Promise<HamBagis[]>
 }
 
 /**
- * Görünüme uygun son bağışları çeker. Kullanıcının son 24 saatteki kendi
- * bağışları, son 15'in dışına düşmüş olsalar bile veritabanından ayrıca
+ * Görünüme uygun son `sinir` bağışı çeker. Kullanıcının son 6 saatteki
+ * kendi bağışları, listenin dışına düşmüş olsalar bile veritabanından ayrıca
  * çekilip listeye eklenir; böylece her iki sayfada da görünür ve
- * düzenlenebilir kalırlar. Hata olursa null döner (mevcut liste korunur).
+ * düzenlenebilir kalırlar. `dahaVar`: sınır doldu, daha eski kayıt olabilir.
+ * Hata olursa null döner (mevcut liste korunur).
  */
 async function sonBagislariGetir(
   gorunum: BagisListesiGorunumu,
-  kendiBagisIdleri: number[]
-): Promise<HamBagis[] | null> {
+  kendiBagisIdleri: number[],
+  sinir: number
+): Promise<{ liste: HamBagis[]; dahaVar: boolean } | null> {
   try {
     const liste =
       gorunum === "urun"
-        ? await urunBagislariniGetir()
-        : await tumBagislariGetir();
+        ? await urunBagislariniGetir(sinir)
+        : await tumBagislariGetir(sinir);
+    const dahaVar = liste.length >= sinir;
 
     const eksikIdler = kendiBagisIdleri.filter(
       (id) => !liste.some((b) => b.id === id)
     );
     liste.push(...(await kendiBagislariniGetir(eksikIdler)));
-    return liste;
+    return { liste, dahaVar };
   } catch (err) {
     console.warn("Bağışlar çekilirken hata:", err);
     return null;
@@ -217,12 +236,15 @@ export default function BagisListesi({
   urunlerYukleniyor = false,
 }: {
   gorunum: BagisListesiGorunumu;
-  /** Pasifler dahil tüm ürünler (üst bileşende bir kez çekilir); "urun" görünümü için. */
+  /** Pasifler dahil tüm ürünler (üst bileşende bir kez çekilir); ürün adlarını çözmek için. */
   urunler?: Urun[];
   urunlerYukleniyor?: boolean;
 }) {
   const [hamBagislar, setHamBagislar] = useState<HamBagis[]>([]);
   const [yukleniyor, setYukleniyor] = useState(true);
+  const [sinir, setSinir] = useState(SAYFA_BOYUTU);
+  const [dahaVar, setDahaVar] = useState(false);
+  const [dahaYukleniyor, setDahaYukleniyor] = useState(false);
 
   const kendiBagislarim = useSonBagislar();
   // Efekt bağımlılığı için kararlı anahtar: "12,9,4" gibi.
@@ -250,51 +272,65 @@ export default function BagisListesi({
     let zamanlayici: ReturnType<typeof setTimeout> | undefined;
 
     const getir = () => {
-      sonBagislariGetir(gorunum, kendiBagisIdleri).then((sonuc) => {
+      sonBagislariGetir(gorunum, kendiBagisIdleri, sinir).then((sonuc) => {
         if (iptal) return;
         // Geçici hatada eldeki liste silinmez.
-        if (sonuc) setHamBagislar(sonuc);
+        if (sonuc) {
+          setHamBagislar(sonuc.liste);
+          setDahaVar(sonuc.dahaVar);
+        }
         setYukleniyor(false);
+        setDahaYukleniyor(false);
       });
     };
 
     getir();
 
     // Art arda gelen INSERT olayları tek bir yenilemede birleştirilir.
-    const tablo = gorunum === "urun" ? "bagis_detaylari" : "bagislar";
-    const kanal = supabase
-      .channel(`public:${tablo}_canli`)
-      .on(
+    // Nakdi görünüm ürün kalemlerini de gösterdiği için iki tabloyu dinler
+    // (kalemler `bagislar` kaydından hemen sonra yazılır).
+    const tablolar =
+      gorunum === "urun" ? ["bagis_detaylari"] : ["bagislar", "bagis_detaylari"];
+    const yenile = () => {
+      clearTimeout(zamanlayici);
+      zamanlayici = setTimeout(getir, YENILEME_GECIKMESI_MS);
+    };
+    const kanal = supabase.channel(`public:bagis_listesi_${gorunum}_canli`);
+    for (const tablo of tablolar) {
+      kanal.on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: tablo },
-        () => {
-          clearTimeout(zamanlayici);
-          zamanlayici = setTimeout(getir, YENILEME_GECIKMESI_MS);
-        }
-      )
-      .subscribe();
+        yenile
+      );
+    }
+    kanal.subscribe();
 
     return () => {
       iptal = true;
       clearTimeout(zamanlayici);
       supabase.removeChannel(kanal);
     };
-  }, [gorunum, kendiBagisIdleri]);
+  }, [gorunum, kendiBagisIdleri, sinir]);
+
+  const devaminiGoster = () => {
+    setDahaYukleniyor(true);
+    setSinir((onceki) => Math.min(onceki + SAYFA_BOYUTU, EN_FAZLA_KART));
+  };
 
   const bagislar = useMemo<ListeBagisi[]>(() => {
-    const urunAdlari = new Map(urunler.map((u) => [Number(u.id), u.ad]));
+    const urunHaritasi = new Map(urunler.map((u) => [Number(u.id), u]));
     const liste: ListeBagisi[] = [];
     for (const { kalemler, ...kisi } of hamBagislar) {
       const kalemListesi: UrunKalemi[] = [];
       for (const kalem of kalemler) {
-        const ad = urunAdlari.get(kalem.urun_id);
-        if (ad) kalemListesi.push({ adet: kalem.adet, ad });
+        const urun = urunHaritasi.get(kalem.urun_id);
+        if (urun) kalemListesi.push({ adet: kalem.adet, ad: urun.ad, gorsel: urun.gorsel_yolu });
       }
-      // Nakdi görünümde ürün rozeti çizilmez. Ürün görünümünde ürünsüz ve
-      // tutarsız kayıtlar gizlenir; kullanıcının kendi bağışı ise hiçbir
-      // koşulda gizlenmez.
+      // Nakdi görünümde tüm bağışlar (varsa ürün rozetleriyle) listelenir.
+      // Ürün görünümünde ürünsüz ve tutarsız kayıtlar gizlenir; kullanıcının
+      // kendi bağışı ise hiçbir koşulda gizlenmez.
       if (gorunum === "nakdi") {
-        liste.push({ ...kisi, urunler: [] });
+        liste.push({ ...kisi, urunler: kalemListesi });
       } else if (
         kalemListesi.length > 0 ||
         (kisi.nakdi_tutar ?? 0) > 0 ||
@@ -348,7 +384,7 @@ export default function BagisListesi({
       if (yanit.status === 403) {
         sonBagisSil(bagisId);
         setDuzenlenenId(null);
-        alert("Düzenleme süreniz (24 saat) dolmuş.");
+        alert("Düzenleme süreniz (6 saat) dolmuş.");
         return;
       }
       if (!yanit.ok || !sonuc.data) {
@@ -404,7 +440,7 @@ export default function BagisListesi({
       </div>
 
       {/* BAĞIŞÇI KARTLARI */}
-      {yukleniyor || (gorunum === "urun" && urunlerYukleniyor) ? (
+      {yukleniyor || urunlerYukleniyor ? (
         <div className="space-y-2.5">
           {[1, 2, 3, 4].map((n) => (
             <div
@@ -431,7 +467,8 @@ export default function BagisListesi({
             // Nakdi görünümde ve ürünsüz (yalnızca nakdi) bağışta TL tutarı gösterilir.
             const tutar = bagis.toplam_tutar || bagis.nakdi_tutar || 0;
             // Tutarsız (serbest) bağışta "0 ₺" yerine rozet gizlenir.
-            const tutarGorunur = gorunum === "nakdi" && tutar > 0;
+            // Ürün alınan bağışta tutar yerine ürün rozetleri öne çıkar.
+            const tutarGorunur = gorunum === "nakdi" && tutar > 0 && bagis.urunler.length === 0;
             // Anonim bağışlarda sunucu yalnızca baş harfleri ("A. Y.") yazar.
             const gorunenAd = bagis.is_anonymous
               ? GENEL_ANONIM_ADLAR.has(bagis.ad_soyad?.trim() ?? "")
@@ -522,52 +559,62 @@ export default function BagisListesi({
                   </div>
                 </div>
 
-                {/* 2. SATIR: Hemen Altında Soldan Sağa Ürün Bilgileri */}
+                {/* 2. SATIR: Bağışlanan ürünler (görselli rozetler) ve varsa nakdi kısım */}
                 {bagis.urunler.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {bagis.urunler.map((u, idx) => (
-                    <span
-                      key={idx}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200/70 bg-gray-50/70 px-2.5 py-1 text-xs font-bold text-gray-800"
-                    >
-                      <GradyenIkon
-                        icon={faGift}
-                        className="h-3.5 w-3.5 shrink-0"
-                        gradyanId={gradyanId}
-                      />
-                      <span>
-                        {u.adet} {u.ad}
-                      </span>
-                    </span>
-                  ))}
+                  <ul aria-label="Bağışlanan ürünler" className="flex flex-wrap items-center gap-1.5">
+                    {bagis.urunler.map((u, idx) => (
+                      <li
+                        key={idx}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-orange-100 bg-gradient-to-r from-orange-50 to-red-50/60 py-0.5 pl-0.5 pr-2.5"
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white ring-1 ring-orange-100">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={u.gorsel}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-contain p-0.5"
+                          />
+                        </span>
+                        <span className="text-xs font-bold text-gray-800">{u.ad}</span>
+                        <span
+                          aria-label={`${u.adet} adet`}
+                          className="-mr-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-gradient-to-r from-orange-500 to-red-500 px-1.5 text-[10px] font-extrabold tabular-nums text-white"
+                        >
+                          ×{u.adet}
+                        </span>
+                      </li>
+                    ))}
 
-                  {/* Ürünlerle birlikte yapılan serbest nakdi yardım */}
-                  {(bagis.nakdi_tutar ?? 0) > 0 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200/70 bg-gray-50/70 px-2.5 py-1 text-xs font-bold text-gray-800">
-                      <GradyenIkon
-                        icon={faHandHoldingHeart}
-                        className="h-3.5 w-3.5 shrink-0"
-                        gradyanId={gradyanId}
-                      />
-                      <span className="tabular-nums">
-                        {paraFormati.format(bagis.nakdi_tutar ?? 0)} ₺ Nakdi
-                        Destek
-                      </span>
-                    </span>
-                  )}
-                </div>
+                    {/* Ürünlerle birlikte yapılan serbest nakdi yardım */}
+                    {(bagis.nakdi_tutar ?? 0) > 0 && (
+                      <li className="inline-flex h-8 items-center gap-1.5 rounded-full border border-orange-100 bg-gradient-to-r from-orange-50 to-red-50/60 py-0.5 pl-0.5 pr-2.5">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white ring-1 ring-orange-100">
+                          <GradyenIkon
+                            icon={faHandHoldingHeart}
+                            className="h-3.5 w-3.5"
+                            gradyanId={gradyanId}
+                          />
+                        </span>
+                        <span className="text-xs font-bold tabular-nums text-gray-800">
+                          {paraFormati.format(bagis.nakdi_tutar ?? 0)} ₺ nakdi
+                        </span>
+                      </li>
+                    )}
+                  </ul>
                 )}
 
-                {/* 3. SATIR: En Altta Hafif Gri Mesaj Kutusu (Varsa) */}
-                {!duzenlemeAcik && bagis.mesaj && (
-                  <div className="flex w-full items-start gap-2 rounded-xl border border-gray-200/60 bg-gray-50/90 p-2.5">
+                {/* 3. SATIR: Mesaj kutusu her kartta yer alır; mesaj yoksa boş kalır */}
+                {!duzenlemeAcik && (
+                  <div className="flex min-h-[38px] w-full items-start gap-2 rounded-xl border border-gray-200/60 bg-gray-50/90 p-2.5">
                     <GradyenIkon
                       icon={faComment}
                       className="mt-0.5 h-3.5 w-3.5 shrink-0"
                       gradyanId={gradyanId}
                     />
-                    <p className="text-xs leading-relaxed text-gray-700">
-                      {bagis.mesaj}
+                    <p className="min-w-0 break-words text-xs leading-relaxed text-gray-700">
+                      {bagis.mesaj?.trim() || <span className="sr-only">Mesaj yok</span>}
                     </p>
                   </div>
                 )}
@@ -696,6 +743,34 @@ export default function BagisListesi({
             );
           })}
         </ul>
+      )}
+
+      {/* DEVAMINI GÖR: 10 kart daha (en fazla 20) */}
+      {!yukleniyor && dahaVar && sinir < EN_FAZLA_KART && siraliBagislar.length > 0 && (
+        <div className="mt-4 flex justify-center">
+          <button
+            type="button"
+            onClick={devaminiGoster}
+            disabled={dahaYukleniyor}
+            className="ui-focus group rounded-full bg-gradient-to-r from-orange-400 to-red-400 p-px shadow-sm shadow-orange-500/15 transition-shadow hover:shadow-md hover:shadow-orange-500/25 disabled:cursor-wait motion-reduce:transition-none"
+          >
+            <span className="flex h-10 cursor-pointer items-center gap-2.5 rounded-full bg-white py-1 pl-4 pr-1.5 transition-colors group-hover:bg-orange-50/60 motion-reduce:transition-none">
+              <span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[13px] font-extrabold text-transparent">
+                {dahaYukleniyor ? "Yükleniyor..." : "Devamını gör"}
+              </span>
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-r from-orange-500 to-red-500 text-white transition-transform group-hover:translate-y-0.5 motion-reduce:transition-none"
+              >
+                <FontAwesomeIcon
+                  icon={dahaYukleniyor ? faSpinner : faChevronDown}
+                  spin={dahaYukleniyor}
+                  className="text-[10px]"
+                />
+              </span>
+            </span>
+          </button>
+        </div>
       )}
     </section>
   );

@@ -11,8 +11,21 @@ export interface SonBagis {
   bitis: number;
 }
 
-/** Bağışın listede sabitlendiği ve düzenlenebildiği süre (24 saat). */
-export const KENDI_BAGIS_SURESI_MS = 24 * 60 * 60 * 1000;
+/** Bağışın listede sabitlendiği ve düzenlenebildiği süre (6 saat). */
+export const KENDI_BAGIS_SURESI_MS = 6 * 60 * 60 * 1000;
+/** Eski sürümün verdiği token süresi; bu kayıtların bitişi 6 saate çekilir. */
+const ESKI_TOKEN_SURESI_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Kaydın arayüzdeki bitiş zamanı. Kalan süresi 6 saatten uzun olan kayıt eski
+ * (24 saatlik) token'dır: bağış anı `bitis - 24 sa` kabul edilip 6 saat eklenir.
+ * Sunucu ayrıca bağışın kayıt saatini doğrular.
+ */
+function etkinBitis(kayit: SonBagis, simdi: number): number {
+  return kayit.bitis - simdi > KENDI_BAGIS_SURESI_MS
+    ? kayit.bitis - ESKI_TOKEN_SURESI_MS + KENDI_BAGIS_SURESI_MS
+    : kayit.bitis;
+}
 
 const ANAHTAR = "cocuklar_usumesin_bagislarim";
 /** Tek kayıt tutan eski sürümün anahtarı; ilk okumada yeni listeye taşınır. */
@@ -60,7 +73,7 @@ function hepsiniOku(): SonBagis[] {
 function yaz(liste: SonBagis[]) {
   const simdi = Date.now();
   const gecerli = liste
-    .filter((k) => k.bitis > simdi)
+    .filter((k) => etkinBitis(k, simdi) > simdi)
     .slice(0, EN_FAZLA_KAYIT);
   localStorage.setItem(ANAHTAR, JSON.stringify(gecerli));
   localStorage.removeItem(ESKI_ANAHTAR);
@@ -102,7 +115,7 @@ function abone(dinleyici: () => void) {
 function anlikGoruntu(): string {
   try {
     const simdi = Date.now();
-    return JSON.stringify(hepsiniOku().filter((k) => k.bitis > simdi));
+    return JSON.stringify(hepsiniOku().filter((k) => etkinBitis(k, simdi) > simdi));
   } catch {
     return "[]";
   }
@@ -112,7 +125,7 @@ function sunucuGoruntusu(): string {
   return "[]";
 }
 
-/** Bu tarayıcıdan yapılmış, 24 saati dolmamış bağışlar (yeniden eskiye). */
+/** Bu tarayıcıdan yapılmış, 6 saati dolmamış bağışlar (yeniden eskiye). */
 export function useSonBagislar(): SonBagis[] {
   const ham = useSyncExternalStore(abone, anlikGoruntu, sunucuGoruntusu);
   return useMemo(() => coz(ham), [ham]);

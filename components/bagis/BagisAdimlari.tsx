@@ -29,6 +29,7 @@ export default function BagisAdimlari({
         sepet={akis.sepet}
         nakdiTutar={nakdiTutar}
         genelToplam={akis.genelToplam}
+        adetDegistir={akis.adetDegistir}
         geriDon={() => akis.adimaGit(0)}
         ileriGit={() => akis.adimaGit(2)}
       />

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdminOlustur } from "@/lib/server/supabaseAdmin";
-import { duzenlemeTokeniGecerliMi } from "@/lib/server/duzenlemeToken";
+import { DUZENLEME_SURESI_MS, duzenlemeTokeniGecerliMi } from "@/lib/server/duzenlemeToken";
 import {
   AD_SOYAD_SINIRI,
   MESAJ_SINIRI,
@@ -38,6 +38,22 @@ export async function POST(req: Request) {
   if (!admin) return hata("Sunucu yapılandırma hatası.", 500);
 
   if (!duzenlemeTokeniGecerliMi(bagisId, govde.token)) {
+    return hata("Düzenleme süresi dolmuş veya yetkiniz yok.", 403);
+  }
+
+  // Süre, bağışın kayıt saatinden de doğrulanır: önceden verilmiş (daha uzun
+  // süreli) token'lar da bağıştan 6 saat sonra geçersiz olur.
+  const { data: kayit, error: kayitHatasi } = await admin
+    .from("bagislar")
+    .select("created_at")
+    .eq("id", bagisId)
+    .maybeSingle();
+  if (kayitHatasi) {
+    console.error("Bağış kaydı okunamadı:", kayitHatasi);
+    return hata("Bilgiler güncellenemedi.", 500);
+  }
+  const kayitZamani = kayit ? Date.parse(kayit.created_at) : NaN;
+  if (!Number.isFinite(kayitZamani) || Date.now() - kayitZamani > DUZENLEME_SURESI_MS) {
     return hata("Düzenleme süresi dolmuş veya yetkiniz yok.", 403);
   }
 

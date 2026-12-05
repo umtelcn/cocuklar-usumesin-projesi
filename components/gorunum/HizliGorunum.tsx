@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabaseClient";
 import { tutarGirdisiTemizle, useBagisAkisi } from "@/lib/useBagisAkisi";
+import type { Urun } from "@/components/bagis/types";
+import HizliUrunSecimi from "@/components/bagis/HizliUrunSecimi";
 import SekmeMenusu, { type Sekme } from "@/components/SekmeMenusu";
 import BagisAdimlari from "@/components/bagis/BagisAdimlari";
 import IadeTalebi from "@/components/IadeTalebi";
@@ -22,6 +25,9 @@ import {
 
 type HizliSekme = "bagis" | "calismalar" | "talep" | "hakkimizda";
 
+/** Hızlı bağış kartında gösterilen ürünler (sırasıyla): Ayakkabı, Mont, Okul Çantası, Kırtasiye seti. */
+const HIZLI_URUN_IDLERI = [1, 7, 5, 6];
+
 const SEKMELER: Sekme<HizliSekme>[] = [
   { id: "bagis", etiket: "Bağış Yap", ikon: faHeart },
   { id: "calismalar", etiket: "Çalışmalarımız", ikon: faImages },
@@ -32,7 +38,36 @@ const SEKMELER: Sekme<HizliSekme>[] = [
 export default function HizliGorunum() {
   const [aktifSekme, setAktifSekme] = useState<HizliSekme>("bagis");
   const ilkSekmeyeDon = useCallback(() => setAktifSekme("bagis"), []);
-  const akis = useBagisAkisi({ nakdiTamSayi: true, onAnaSayfa: ilkSekmeyeDon });
+  // Pasifler dahil tüm ürünler: İyilik Hareketi listesinde geçmiş bağışların ürün adları için.
+  const [tumUrunler, setTumUrunler] = useState<Urun[]>([]);
+  const [urunlerYukleniyor, setUrunlerYukleniyor] = useState(true);
+
+  useEffect(() => {
+    let iptal = false;
+    supabase
+      .from("urunler")
+      .select("*")
+      .order("sira", { ascending: true })
+      .then(({ data, error }) => {
+        if (iptal) return;
+        if (error) console.error("Ürünler çekilemedi:", error);
+        else if (data) setTumUrunler(data);
+        setUrunlerYukleniyor(false);
+      });
+    return () => {
+      iptal = true;
+    };
+  }, []);
+
+  const urunler = useMemo(
+    () =>
+      HIZLI_URUN_IDLERI.map((id) => tumUrunler.find((u) => u.id === id && u.aktif)).filter(
+        (u): u is Urun => Boolean(u)
+      ),
+    [tumUrunler]
+  );
+
+  const akis = useBagisAkisi({ urunler, nakdiTamSayi: true, onAnaSayfa: ilkSekmeyeDon });
 
   const benzersizId = useId().replace(/:/g, "");
   const gradyanId = `hizli-bagis-gradyan-${benzersizId}`;
@@ -89,13 +124,23 @@ export default function HizliGorunum() {
                 </div>
               </div>
 
+              {/* Kompakt ihtiyaç seçimi: Ayakkabı, Mont, Çanta, Kırtasiye */}
+              <HizliUrunSecimi
+                urunler={urunler}
+                yukleniyor={urunlerYukleniyor}
+                sepet={akis.sepet}
+                adetDegistir={akis.adetDegistir}
+              />
+
               {/* Serbest Tutar Giriş Kutusu */}
               <div className="mt-3.5">
                 <label
                   htmlFor={tutarInputId}
                   className="mb-1.5 block text-xs font-medium text-gray-600"
                 >
-                  Bağış yapmak istediğiniz tutarı giriniz
+                  {urunler.length > 0
+                    ? "Veya dilediğiniz tutarı giriniz"
+                    : "Bağış yapmak istediğiniz tutarı giriniz"}
                 </label>
                 <div className="relative">
                   <span
@@ -140,10 +185,14 @@ export default function HizliGorunum() {
             </section>
 
             <IadeTalebi />
-            <BagisListesi gorunum="nakdi" />
+            <BagisListesi
+              gorunum="nakdi"
+              urunler={tumUrunler}
+              urunlerYukleniyor={urunlerYukleniyor}
+            />
           </div>
         ) : (
-          <BagisAdimlari akis={akis} />
+          <BagisAdimlari akis={akis} urunler={urunler} />
         ))}
 
       {/* 2. SEKME: ÇALIŞMALARIMIZ */}

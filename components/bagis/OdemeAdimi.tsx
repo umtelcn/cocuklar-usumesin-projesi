@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useId } from "react";
+import { useState, useId, type ReactNode } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import GradyenIkon, { GradyanTanimi } from "@/components/ui/GradyenIkon";
 import { paraFormati } from "@/lib/format";
@@ -10,8 +10,10 @@ import {
   faCheck,
   faArrowLeft,
   faArrowRight,
-  faGift,
   faHandHoldingHeart,
+  faMinus,
+  faPlus,
+  faTrashCan,
 } from "@fortawesome/free-solid-svg-icons";
 import { Urun } from "./types";
 
@@ -20,6 +22,8 @@ interface OdemeAdimiProps {
   sepet: Record<number, number>;
   nakdiTutar: string;
   genelToplam: number;
+  /** Verilirse seçilen ürünlerin adedi bu adımda artırılıp azaltılabilir. */
+  adetDegistir?: (urunId: number, degisim: number) => void;
   geriDon: () => void;
   ileriGit: () => void;
 }
@@ -94,11 +98,30 @@ function BilgiSatiri({
   );
 }
 
+/** Bölüm başlığındaki numaralı adım rozeti. */
+function AdimBasligi({ no, children }: { no: number; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span
+        aria-hidden="true"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-orange-500 to-red-500 text-[10px] font-extrabold text-white"
+      >
+        {no}
+      </span>
+      <h3 className="text-[12.5px] font-bold leading-5 text-gray-800">{children}</h3>
+    </div>
+  );
+}
+
+const adetButonu =
+  "ui-focus flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-orange-50 hover:text-orange-600 motion-reduce:transition-none";
+
 export default function OdemeAdimi({
   urunler,
   sepet,
   nakdiTutar,
   genelToplam,
+  adetDegistir,
   geriDon,
   ileriGit,
 }: OdemeAdimiProps) {
@@ -107,8 +130,7 @@ export default function OdemeAdimi({
 
   const seciliUrunler = urunler.filter((u) => (sepet[u.id] || 0) > 0);
   const nakdiSayi = Number(nakdiTutar) || 0;
-  // Yalnızca ürün sepetinde içerik dökümü anlamlı; tek nakdi tutarda tekrar olur.
-  const dokumGoster = seciliUrunler.length > 0;
+  const urunVar = seciliUrunler.length > 0;
 
   return (
     <section aria-label="Ödeme Bilgileri" className="donation-panel w-full overflow-hidden">
@@ -127,49 +149,125 @@ export default function OdemeAdimi({
         <span className="text-[11px] font-semibold text-gray-400">Adım 1 / 2</span>
       </div>
 
-      {/* TUTAR */}
-      <div className="px-4 pb-4 pt-2 text-center">
-        {genelToplam > 0 ? (
-          <>
-            <p className="text-xs font-medium text-gray-500">Göndereceğiniz tutar</p>
-            <p className="mt-1 bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[32px] font-extrabold leading-9 tracking-tight text-transparent tabular-nums">
-              {paraFormati.format(genelToplam)} ₺
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[28px] font-extrabold leading-9 tracking-tight text-transparent">
-              Serbest Bağış
-            </p>
-            <p className="mx-auto mt-1 max-w-[260px] text-xs leading-[18px] text-gray-500">
-              Banka uygulamanızdan dilediğiniz tutarda gönderim yapabilirsiniz
-            </p>
-          </>
-        )}
+      {/* BAĞIŞ ÖZETİ */}
+      {urunVar ? (
+        <div className="px-4 pt-2">
+          <h2 className="text-[15px] font-extrabold leading-6 text-gray-900">Bağışınız</h2>
+          <p className="text-[11px] leading-4 text-gray-500">Adetleri buradan değiştirebilirsiniz.</p>
 
-        {dokumGoster && (
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-            {seciliUrunler.map((u) => (
-              <span
-                key={u.id}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-700 ring-1 ring-gray-100"
-              >
-                <GradyenIkon icon={faGift} className="h-3 w-3" gradyanId={gradyanId} />
-                {sepet[u.id]} {u.ad}
-              </span>
-            ))}
+          <ul className="mt-2.5 divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-100">
+            {seciliUrunler.map((u) => {
+              const adet = sepet[u.id] || 0;
+              return (
+                <li key={u.id} className="flex items-center gap-2.5 bg-white p-2">
+                  <img
+                    src={u.gorsel_yolu}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="h-10 w-10 shrink-0 rounded-lg bg-gray-50 object-contain p-0.5"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold leading-4 text-gray-800">{u.ad}</p>
+                    <p className="mt-0.5 text-[11.5px] leading-4 tabular-nums text-gray-500">
+                      {paraFormati.format(u.fiyat)} ₺ ×{" "}
+                      {adet} ={" "}
+                      <span className="font-bold text-orange-500">
+                        {paraFormati.format(u.fiyat * adet)} ₺
+                      </span>
+                    </p>
+                  </div>
+
+                  {adetDegistir && (
+                    <div
+                      role="group"
+                      aria-label={`${u.ad} adet kontrolü`}
+                      className="flex shrink-0 items-center rounded-xl border border-gray-200 bg-white"
+                    >
+                      <button
+                        type="button"
+                        aria-label={adet === 1 ? `${u.ad} ürününü kaldır` : `${u.ad} adedini azalt`}
+                        onClick={() => adetDegistir(u.id, -1)}
+                        className={`${adetButonu} ${adet === 1 ? "hover:bg-red-50 hover:text-red-500" : ""}`}
+                      >
+                        <FontAwesomeIcon
+                          icon={adet === 1 ? faTrashCan : faMinus}
+                          className="text-[10px]"
+                          aria-hidden="true"
+                        />
+                      </button>
+                      <span
+                        aria-live="polite"
+                        aria-atomic="true"
+                        className="w-6 text-center text-[13px] font-extrabold tabular-nums text-gray-800"
+                      >
+                        <span className="sr-only">{u.ad} adedi: </span>
+                        {adet}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${u.ad} adedini artır`}
+                        onClick={() => adetDegistir(u.id, 1)}
+                        className={adetButonu}
+                      >
+                        <FontAwesomeIcon icon={faPlus} className="text-[10px]" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+
             {nakdiSayi > 0 && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-700 ring-1 ring-gray-100">
-                <GradyenIkon icon={faHandHoldingHeart} className="h-3 w-3" gradyanId={gradyanId} />
-                {paraFormati.format(nakdiSayi)} ₺ nakdi
-              </span>
+              <li className="flex items-center gap-2.5 bg-white p-2">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-orange-50">
+                  <GradyenIkon icon={faHandHoldingHeart} className="h-4 w-4" gradyanId={gradyanId} />
+                </div>
+                <p className="min-w-0 flex-1 text-[13px] font-semibold text-gray-800">Nakdi destek</p>
+                <p className="shrink-0 pr-1.5 text-[13px] font-bold tabular-nums text-orange-500">
+                  {paraFormati.format(nakdiSayi)} ₺
+                </p>
+              </li>
             )}
-          </div>
-        )}
-      </div>
 
-      {/* BANKA BİLGİLERİ */}
-      <div className="px-4">
+            <li className="flex items-center justify-between gap-3 bg-gray-50/80 px-3 py-2.5">
+              <span className="text-xs font-bold text-gray-600">Toplam</span>
+              <span
+                aria-live="polite"
+                aria-atomic="true"
+                className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[20px] font-extrabold leading-6 tracking-tight text-transparent tabular-nums"
+              >
+                {paraFormati.format(genelToplam)} ₺
+              </span>
+            </li>
+          </ul>
+        </div>
+      ) : (
+        <div className="px-4 pb-1 pt-2 text-center">
+          {genelToplam > 0 ? (
+            <>
+              <p className="text-xs font-medium text-gray-500">Göndereceğiniz tutar</p>
+              <p className="mt-1 bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[32px] font-extrabold leading-9 tracking-tight text-transparent tabular-nums">
+                {paraFormati.format(genelToplam)} ₺
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-[28px] font-extrabold leading-9 tracking-tight text-transparent">
+                Serbest Bağış
+              </p>
+              <p className="mx-auto mt-1 max-w-[260px] text-xs leading-[18px] text-gray-500">
+                Banka uygulamanızdan dilediğiniz tutarda gönderim yapabilirsiniz
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ÖDEME TALİMATI: numaralı adımlar */}
+      <div className="mt-4 space-y-3 border-t border-gray-100 px-4 pt-4">
+        <AdimBasligi no={1}>IBAN&apos;ı kopyalayın</AdimBasligi>
+
         <div className="overflow-hidden rounded-2xl border border-gray-100 bg-gray-50/70">
           <div className="flex items-center gap-2.5 border-b border-gray-100 px-3.5 py-2.5">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#E30613] text-white">
@@ -197,14 +295,27 @@ export default function OdemeAdimi({
           </div>
         </div>
 
-        <p className="mt-2.5 px-1 text-center text-[11px] leading-4 text-gray-500">
-          <span className="font-semibold text-gray-700">Not:</span> Alıcı adına kısaca{" "}
-          <span className="font-semibold text-gray-700">“Çocuklar Üşümesin”</span> yazabilirsiniz.
+        <AdimBasligi no={2}>
+          {genelToplam > 0 ? (
+            <>
+              Banka uygulamanızdan{" "}
+              <span className="tabular-nums text-orange-600">{paraFormati.format(genelToplam)} ₺</span>{" "}
+              gönderin
+            </>
+          ) : (
+            "Banka uygulamanızdan gönderim yapın"
+          )}
+        </AdimBasligi>
+        <p className="-mt-1.5 pl-7 text-[11px] leading-4 text-gray-500">
+          Alıcı adına kısaca <span className="font-semibold text-gray-700">“Çocuklar Üşümesin”</span>{" "}
+          yazabilirsiniz.
         </p>
+
+        <AdimBasligi no={3}>Gönderdikten sonra devam edin</AdimBasligi>
       </div>
 
       {/* DEVAM */}
-      <div className="p-4 pt-3.5">
+      <div className="p-4 pt-3">
         <button
           type="button"
           onClick={ileriGit}
